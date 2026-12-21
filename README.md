@@ -17,7 +17,7 @@ npm.cmd run dev
 
 Check http://127.0.0.1:4000/health, /health/live or /health/ready. Readiness currently covers the process only. Copy .env.example to .env to override HOST or PORT. No credentials needed.
 
-Run npm.cmd run lint, npm.cmd run typecheck, npm.cmd test and npm.cmd run build. Use npm.cmd start after building. Tests use Node 24 and the same test cases are configured for Vitest.
+Run npm.cmd run lint, npm.cmd run typecheck, npm.cmd test and npm.cmd run build. For local production, set NODE_ENV=production and HOST=127.0.0.1 before npm.cmd start. Render requires HOST=0.0.0.0 and supplies PORT. After building run npm.cmd run test:production for isolated compiled probes. Linux also verifies SIGTERM. Shutdown allows five seconds to drain connections before forced cleanup. Tests use Node 24 and the same test cases are configured for Vitest.
 
 ## Packages and layout
 

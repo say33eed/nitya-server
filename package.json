@@ -13,6 +13,7 @@
     "start": "node --env-file-if-exists=.env dist/index.js",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
+    "test:production": "node tests/production.mjs",
     "test": "node --test tests/*.test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
