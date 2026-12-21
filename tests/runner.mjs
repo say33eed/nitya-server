@@ -1,8 +1,12 @@
 import process from 'node:process';
 
-// Exercise the same assertions with Vitest and the offline Node runner.
+// Both runners accept named tests with synchronous or asynchronous callbacks.
+/** @typedef {() => void | Promise<void>} Callback */
 const runner = process.env.VITEST ? await import('vitest') : await import('node:test');
 
+/** @type {(name: string, callback: Callback) => void} */
 export const test = runner.test;
-export const before = runner.beforeAll ?? runner.before;
-export const after = runner.afterAll ?? runner.after;
+/** @type {(callback: Callback) => void} */
+export const before = 'beforeAll' in runner ? runner.beforeAll : runner.before;
+/** @type {(callback: Callback) => void} */
+export const after = 'afterAll' in runner ? runner.afterAll : runner.after;

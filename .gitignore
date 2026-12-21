@@ -20,3 +20,10 @@ next-env.d.ts
 .vercel/
 .DS_Store
 Thumbs.db
+
+.npmrc
+*.p12
+*.zip
+*.docx
+reference/
+*.credentials.json

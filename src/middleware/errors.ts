@@ -7,7 +7,8 @@ export const notFound: RequestHandler = (_req, res) => {
 export const handleError: ErrorRequestHandler = (err, _req, res, next) => {
   if (res.headersSent) return next(err);
 
-  const malformed = err instanceof SyntaxError && 'type' in err && err.type === 'entity.parse.failed';
+  const malformed =
+    err instanceof SyntaxError && 'type' in err && err.type === 'entity.parse.failed';
   const tooLarge = err?.type === 'entity.too.large';
   const [status, code, message] = malformed
     ? ([400, 'INVALID_JSON', 'Invalid JSON.'] as const)

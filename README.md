@@ -23,14 +23,8 @@ Run npm.cmd run lint, npm.cmd run typecheck, npm.cmd test and npm.cmd run build.
 
 Express 5 and Zod. src/index.ts starts the listener, src/app.ts composes middleware and routes. src/config validates settings. tests exercises real ephemeral HTTP requests. TypeScript and ESLint are local dev tools. See package.json and package-lock.json for exact versions.
 
-## Pending network setup
+## Quality checks
 
-Prettier and Vitest are configured but missing from the offline installation. With registry access, install them locally and review the resulting manifest and lockfile changes.
-
-```powershell
-npm.cmd install -D -E --strict-peer-deps --engine-strict vitest@5 prettier@3
-npm.cmd run test:vitest
-npm.cmd run format:check
-```
+Run npm.cmd run test:vitest and npm.cmd run format:check after npm.cmd ci. Use npm.cmd run format to apply formatting.
 
 Never commit local environment files, generated builds or secrets. See AGENTS.md before editing.

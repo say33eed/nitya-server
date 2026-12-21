@@ -12,7 +12,9 @@ before(async () => {
   assert.ok(address && typeof address === 'object');
   base = `http://127.0.0.1:${address.port}`;
 });
-after(() => { server.close(); });
+after(() => {
+  server.close();
+});
 
 test('safe local defaults and invalid environment rejection', () => {
   assert.deepEqual(readEnv({}), { HOST: '127.0.0.1', PORT: 4000 });
@@ -40,7 +42,10 @@ test('unknown routes return a JSON error', async () => {
 });
 
 test('body errors are bounded and do not reflect input', async () => {
-  for (const [body, status] of [['{private', 400], ['private'.repeat(16000), 413]] as const) {
+  for (const [body, status] of [
+    ['{private', 400],
+    ['private'.repeat(16000), 413],
+  ] as const) {
     const res = await fetch(base + '/missing', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
