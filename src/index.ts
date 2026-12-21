@@ -4,13 +4,34 @@ import { readEnv } from './config/env.ts';
 const { PORT, HOST } = readEnv(process.env);
 const server = createApp().listen(PORT, HOST, (error) => {
   if (error) {
-    console.error('Unable to start nitya API. Check HOST and PORT.');
+    const code = (error as NodeJS.ErrnoException).code;
+    console.error(
+      'Unable to start nitya API. Check HOST and PORT.',
+      code && /^E[A-Z0-9]+$/.test(code) ? code : 'UNKNOWN',
+    );
     process.exitCode = 1;
     return;
   }
-  console.log(`nitya API listening on port ${PORT}`);
+  const address = server.address();
+  if (address && typeof address !== 'string') {
+    console.log('nitya API listening', address.address, address.port);
+  }
 });
 
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => server.close());
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  const timer = setTimeout(() => {
+    console.error('Shutdown deadline exceeded');
+    server.closeAllConnections();
+    process.exit(1);
+  }, 5000);
+  timer.unref();
+  server.close(() => {
+    clearTimeout(timer);
+    console.log('nitya API stopped');
+  });
 }
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
