@@ -189,5 +189,49 @@ export function catalogue(auth: Auth, db: Db) {
     }
     res.json({ data: { productId } });
   });
+  router.patch('/cart', requireRole(auth, 'customer'), async (req, res) => {
+    const { productId, quantity } = req.body ?? {};
+    if (
+      typeof productId !== 'string' ||
+      !productId ||
+      productId.length > 128 ||
+      typeof quantity !== 'number' ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1
+    ) {
+      res.status(400).json({ error: { message: 'Invalid product or quantity.' } });
+      return;
+    }
+    const userId: string = res.locals.user.id;
+    const product = await products.findOne({ _id: productId });
+    const row = await cart.findOne({ userId, productId });
+    if (!row || !product) {
+      res.status(404).json({ error: { message: 'Cart item not found.' } });
+      return;
+    }
+    if (quantity > product.stock && quantity >= row.quantity) {
+      res.status(409).json({ error: { message: 'Available stock limit reached.' } });
+      return;
+    }
+    const result = await cart.updateOne(
+      { _id: row._id, userId, quantity: row.quantity },
+      { $set: { quantity } },
+    );
+    if (!result.matchedCount) {
+      res.status(409).json({ error: { message: 'Cart changed. Refresh and try again.' } });
+      return;
+    }
+    res.json({ data: { productId, quantity } });
+  });
+  router.delete('/cart', requireRole(auth, 'customer'), async (req, res) => {
+    const productId = req.body?.productId;
+    if (typeof productId !== 'string' || !productId || productId.length > 128) {
+      res.status(400).json({ error: { message: 'Invalid product.' } });
+      return;
+    }
+    const userId: string = res.locals.user.id;
+    await cart.deleteOne({ userId, productId });
+    res.json({ data: { productId } });
+  });
   return router;
 }
