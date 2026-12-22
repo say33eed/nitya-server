@@ -120,6 +120,85 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
       );
     }
   }
+  const orders = db.collection<{
+    _id: string;
+    customerId: string;
+    storeId: string;
+    storeName: string;
+    orderNumber: string;
+    createdAt: Date;
+    totalAmount: number;
+    paymentStatus: string;
+    paymentMethod: string;
+    status: string;
+    items: Line[];
+    updatedAt?: Date;
+  }>('orders');
+  router.get('/customer/orders', requireRole(auth, 'customer'), async (_req, res) => {
+    const data = await orders
+      .aggregate([
+        { $match: { customerId: res.locals.user.id } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        {
+          $project: {
+            _id: 0,
+            id: '$_id',
+            orderNumber: 1,
+            storeName: 1,
+            createdAt: 1,
+            totalAmount: 1,
+            paymentStatus: 1,
+            status: 1,
+            paymentMethod: 1,
+          },
+        },
+      ])
+      .toArray();
+    res.json({ data });
+  });
+  router.patch('/customer/orders/:id/cancel', requireRole(auth, 'customer'), async (req, res) => {
+    const filter = { _id: req.params.id, customerId: res.locals.user.id };
+    const result = await client.withSession((session) =>
+      session.withTransaction(async () => {
+        const order = await orders.findOne(filter, { session });
+        if (!order) return 404;
+        if (
+          order.status !== 'pending' ||
+          order.paymentStatus !== 'unpaid' ||
+          order.paymentMethod !== 'cod'
+        )
+          return 409;
+        const changed = await orders.updateOne(
+          { ...filter, status: 'pending', paymentStatus: 'unpaid', paymentMethod: 'cod' },
+          { $set: { status: 'cancelled', updatedAt: new Date() } },
+          { session },
+        );
+        if (!changed.modifiedCount) return 409;
+        for (const line of order.items) {
+          await products.updateOne(
+            { _id: line.product._id, storeId: order.storeId },
+            { $inc: { stock: line.quantity } },
+            { session },
+          );
+        }
+        return 200;
+      }),
+    );
+    if (result !== 200) {
+      res
+        .status(result === 404 ? 404 : 409)
+        .json({
+          error: {
+            message:
+              result === 404
+                ? 'Order not found.'
+                : 'Only pending, unpaid Cash on Delivery orders can be cancelled.',
+          },
+        });
+      return;
+    }
+    res.json({ data: { status: 'cancelled' } });
+  });
   router.post('/checkout', requireRole(auth, 'customer'), async (req, res) => {
     const { name, phone, address, method, key } = req.body ?? {};
     if (
