@@ -7,6 +7,7 @@ const products = [
   {
     _id: 'fresh-vegetables',
     name: 'Fresh vegetable basket',
+    description: 'A selection of vegetables for everyday cooking.',
     storeId: 'demo-market',
     storeName: 'Nitya Demo Market',
     category: 'Vegetables',
@@ -19,6 +20,7 @@ const products = [
   {
     _id: 'pantry-rice',
     name: 'Rice',
+    description: 'Rice for everyday meals.',
     storeId: 'demo-market',
     storeName: 'Nitya Demo Market',
     category: 'Grains',
@@ -31,6 +33,7 @@ const products = [
   {
     _id: 'red-lentils',
     name: 'Red lentils',
+    description: 'Red lentils for dal, soups and other meals.',
     storeId: 'demo-market',
     storeName: 'Nitya Demo Market',
     category: 'Pulses',
@@ -43,6 +46,7 @@ const products = [
   {
     _id: 'mustard-oil',
     name: 'Mustard oil',
+    description: 'Mustard oil for everyday cooking.',
     storeId: 'demo-market',
     storeName: 'Nitya Demo Market',
     category: 'Cooking essentials',
@@ -55,6 +59,7 @@ const products = [
   {
     _id: 'farm-eggs',
     name: 'Farm eggs',
+    description: 'A pack of six eggs for cooking and baking.',
     storeId: 'demo-market',
     storeName: 'Nitya Demo Market',
     category: 'Eggs',
@@ -67,6 +72,7 @@ const products = [
   {
     _id: 'grocery-tote',
     name: 'Everyday grocery bundle',
+    description: 'A bundle of everyday grocery essentials.',
     storeId: 'demo-market',
     storeName: 'Nitya Demo Market',
     category: 'Essentials',
@@ -79,6 +85,7 @@ const products = [
   {
     _id: 'fresh-fruit',
     name: 'Fresh fruit selection',
+    description: 'A selection of fruits for everyday snacks.',
     storeId: 'demo-market',
     storeName: 'Nitya Demo Market',
     category: 'Fruits',
@@ -91,6 +98,7 @@ const products = [
   {
     _id: 'fresh-bread',
     name: 'Fresh bread',
+    description: 'A loaf of bread for everyday meals.',
     storeId: 'demo-market',
     storeName: 'Nitya Demo Market',
     category: 'Bakery',
@@ -106,6 +114,14 @@ try {
   await collection.bulkWrite(
     products.map(({ _id, ...fields }) => ({
       updateOne: { filter: { _id }, update: { $setOnInsert: fields }, upsert: true },
+    })),
+  );
+  await collection.bulkWrite(
+    products.map(({ _id, description }) => ({
+      updateOne: {
+        filter: { _id, description: { $exists: false } },
+        update: { $set: { description } },
+      },
     })),
   );
   console.log('Demo products ready. Existing products preserved.');

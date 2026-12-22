@@ -6,6 +6,7 @@ import { requireRole } from '../middleware/access.ts';
 type Product = {
   _id: string;
   name: string;
+  description?: string;
   storeId: string;
   storeName: string;
   category: string;
@@ -132,6 +133,18 @@ export function catalogue(auth: Auth, db: Db) {
     const cursor = products.find(category ? { category } : {}).sort({ _id: 1 });
     res.json({ data: await (category ? cursor : cursor.limit(8)).toArray() });
   });
+  router.get(
+    '/products/:id',
+    requireRole(auth, 'customer', 'manager', 'admin'),
+    async (req, res) => {
+      const product = await products.findOne({ _id: req.params.id });
+      if (!product) {
+        res.status(404).json({ error: { message: 'Product not found.' } });
+        return;
+      }
+      res.json({ data: product });
+    },
+  );
   router.get('/cart', requireRole(auth, 'customer'), async (_req, res) => {
     const userId: string = res.locals.user.id;
     const rows = await cart.find({ userId }).toArray();
@@ -145,12 +158,17 @@ export function catalogue(auth: Auth, db: Db) {
   });
   router.post('/cart', requireRole(auth, 'customer'), async (req, res) => {
     const productId: unknown = req.body?.productId;
+    const quantity: unknown = req.body?.quantity ?? 1;
+    if (typeof quantity !== 'number' || !Number.isSafeInteger(quantity) || quantity < 1) {
+      res.status(400).json({ error: { message: 'Invalid quantity.' } });
+      return;
+    }
     if (typeof productId !== 'string' || !productId || productId.length > 128) {
       res.status(400).json({ error: { message: 'Invalid product.' } });
       return;
     }
     const product = await products.findOne({ _id: productId });
-    if (!product || product.stock < 1) {
+    if (!product || product.stock < quantity) {
       res.status(409).json({ error: { message: 'Product unavailable.' } });
       return;
     }
@@ -162,8 +180,8 @@ export function catalogue(auth: Auth, db: Db) {
       { upsert: true },
     );
     const result = await cart.updateOne(
-      { _id, quantity: { $lt: product.stock } },
-      { $inc: { quantity: 1 } },
+      { _id, quantity: { $lte: product.stock - quantity } },
+      { $inc: { quantity } },
     );
     if (!result.modifiedCount) {
       res.status(409).json({ error: { message: 'Available stock limit reached.' } });
