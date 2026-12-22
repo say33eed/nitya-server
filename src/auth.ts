@@ -89,7 +89,13 @@ export function createAuth(env: NodeJS.ProcessEnv) {
     },
     socialProviders:
       GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET
-        ? { google: { clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_CLIENT_SECRET } }
+        ? {
+            google: {
+              clientId: GOOGLE_CLIENT_ID,
+              clientSecret: GOOGLE_CLIENT_SECRET,
+              disableImplicitSignUp: true,
+            },
+          }
         : {},
     advanced: {
       useSecureCookies: url.protocol === 'https:',
@@ -102,7 +108,7 @@ export function createAuth(env: NodeJS.ProcessEnv) {
     session: { cookieCache: { enabled: false } },
     user: {
       additionalFields: {
-        requestedRole: { type: 'string', required: false, defaultValue: 'customer' },
+        requestedRole: { type: 'string', required: false },
         role: { type: 'string', required: false, defaultValue: 'customer', input: false },
         active: { type: 'boolean', required: false, defaultValue: true, input: false },
         storeId: { type: 'string', required: false, input: false },
@@ -118,8 +124,14 @@ export function createAuth(env: NodeJS.ProcessEnv) {
             message: 'Password recovery email is not configured.',
           });
         }
+        if (ctx.path === '/sign-in/social') {
+          const role = ctx.body?.additionalData?.requestedRole;
+          if (ctx.body?.requestSignUp === true && role !== 'customer' && role !== 'manager') {
+            throw new APIError('BAD_REQUEST', { message: 'Choose Normal User or Store Manager.' });
+          }
+        }
         if (ctx.path === '/sign-up/email') {
-          if (!['customer', 'manager'].includes(ctx.body?.requestedRole ?? 'customer')) {
+          if (!['customer', 'manager'].includes(ctx.body?.requestedRole)) {
             throw new APIError('BAD_REQUEST', { message: 'Choose Normal User or Store Manager.' });
           }
         }
@@ -153,9 +165,14 @@ export function createAuth(env: NodeJS.ProcessEnv) {
               ctx?.path === '/callback/:id'
                 ? await getOAuthState<{ requestedRole?: string }>()
                 : undefined;
-            const role = registrationRole(
-              ctx?.path === '/sign-up/email' ? user.requestedRole : oauthState?.requestedRole,
-            );
+            const selected =
+              ctx?.path === '/sign-up/email' ? user.requestedRole : oauthState?.requestedRole;
+            if (selected !== 'customer' && selected !== 'manager') {
+              throw new APIError('BAD_REQUEST', {
+                message: 'Choose Normal User or Store Manager.',
+              });
+            }
+            const role = registrationRole(selected);
             return {
               data: {
                 ...user,
