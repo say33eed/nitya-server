@@ -1,8 +1,10 @@
+import { createAuth } from './auth.ts';
 import { createApp } from './app.ts';
 import { readEnv } from './config/env.ts';
 
 const { PORT, HOST } = readEnv(process.env);
-const server = createApp().listen(PORT, HOST, (error) => {
+const authentication = createAuth(process.env);
+const server = createApp(authentication?.auth).listen(PORT, HOST, (error) => {
   if (error) {
     const code = (error as NodeJS.ErrnoException).code;
     console.error(
@@ -28,7 +30,8 @@ function shutdown() {
     process.exit(1);
   }, 5000);
   timer.unref();
-  server.close(() => {
+  server.close(async () => {
+    await authentication?.client.close();
     clearTimeout(timer);
     console.log('nitya API stopped');
   });

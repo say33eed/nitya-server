@@ -28,3 +28,7 @@ Express 5 and Zod. src/index.ts starts the listener, src/app.ts composes middlew
 Run npm.cmd run test:vitest and npm.cmd run format:check after npm.cmd ci. Use npm.cmd run format to apply formatting.
 
 Never commit local environment files, generated builds or secrets. See AGENTS.md before editing.
+
+### Patch 002 authentication
+
+Configure the commented variables in .env.example (never commit .env). BETTER_AUTH_URL is the frontend origin. Without auth configuration the health service remains available; auth returns 503. See shared docs/PATCH_002.md for local verification, Google OAuth and admin provisioning.

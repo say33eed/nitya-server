@@ -1,29 +1,68 @@
+# Dependencies
 node_modules/
+
+# Build output
 .next/
 out/
 dist/
-coverage/
+build/
+next-env.d.ts
+*.tsbuildinfo
+
+# Caches
 .cache/
+.turbo/
+.eslintcache
+*.cache
+
+# Environment and secrets
 .env*
 !.env.example
-*.log
-*.tsbuildinfo
+.npmrc
 *.pem
 *.key
 *.pfx
-credentials*.json
+*.p12
+*credentials*.json
+*service-account*.json
 secrets/
+
+# Testing output
+coverage/
 playwright-report/
 test-results/
 blob-report/
-next-env.d.ts
+
+# Deployment
 .vercel/
+.netlify/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*.zip
+
+# Editors
+.vscode/
+.idea/
+
+# AI development tools
+.cursor/
+.claude/
+.codex/
+.gemini/
+AGENTS.md
+GEMINI.md
+CLAUDE.md
+
+# Local documentation and references
+docs/
+reference/
+*.docx
+
+# Operating system
 .DS_Store
 Thumbs.db
-
-.npmrc
-*.p12
-*.zip
-*.docx
-reference/
-*.credentials.json
+Desktop.ini
