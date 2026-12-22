@@ -4,7 +4,7 @@ import { readEnv } from './config/env.ts';
 
 const { PORT, HOST } = readEnv(process.env);
 const authentication = createAuth(process.env);
-const server = createApp(authentication?.auth).listen(PORT, HOST, (error) => {
+const server = createApp(authentication?.auth, authentication?.db).listen(PORT, HOST, (error) => {
   if (error) {
     const code = (error as NodeJS.ErrnoException).code;
     console.error(

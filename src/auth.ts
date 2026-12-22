@@ -170,6 +170,6 @@ export function createAuth(env: NodeJS.ProcessEnv) {
       },
     },
   });
-  return { auth, client };
+  return { auth, client, db };
 }
 export type Auth = NonNullable<ReturnType<typeof createAuth>>['auth'];

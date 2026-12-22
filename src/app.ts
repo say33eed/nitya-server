@@ -1,4 +1,6 @@
 import express from 'express';
+import type { Db } from 'mongodb';
+import { catalogue } from './routes/catalogue.ts';
 import { toNodeHandler } from 'better-auth/node';
 import type { Auth } from './auth.ts';
 import { requireRole } from './middleware/access.ts';
@@ -6,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { handleError, notFound } from './middleware/errors.ts';
 import { health } from './routes/health.ts';
 
-export function createApp(auth?: Auth) {
+export function createApp(auth?: Auth, db?: Db) {
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
@@ -34,6 +36,7 @@ export function createApp(auth?: Auth) {
     });
   }
   app.use(express.json({ limit: '100kb' }));
+  if (auth && db) app.use('/api', catalogue(auth, db));
   app.use('/health', health);
   app.use(notFound);
   app.use(handleError);
