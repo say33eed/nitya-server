@@ -41,6 +41,92 @@ export function catalogue(auth: Auth, db: Db) {
       .toArray();
     res.json({ data });
   });
+  router.get('/market', async (req, res) => {
+    const get = (key: string) =>
+      typeof req.query[key] === 'string' ? req.query[key].slice(0, 160) : '';
+    const match: Record<string, unknown> = {};
+    const search = get('search').trim();
+    if (search) {
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      match.$or = ['name', 'category', 'storeName'].map((field) => ({
+        [field]: { $regex: escaped, $options: 'i' },
+      }));
+    }
+    if (get('category')) match.category = get('category');
+    if (get('store')) match.storeName = get('store');
+    if (get('discount') === '1') match.discount = { $gt: 0 };
+    if (get('stock') === '1') match.stock = { $gt: 0 };
+    const price: Record<string, number> = {};
+    for (const [key, op] of [
+      ['min', '$gte'],
+      ['max', '$lte'],
+    ] as const) {
+      const value = Number(get(key));
+      if (get(key) && Number.isFinite(value) && value >= 0) price[op] = value;
+    }
+    const sort: Record<string, 1 | -1> =
+      get('sort') === 'low'
+        ? { effectivePrice: 1, _id: 1 }
+        : get('sort') === 'high'
+          ? { effectivePrice: -1, _id: 1 }
+          : get('sort') === 'discount'
+            ? { discount: -1, _id: 1 }
+            : { _id: -1 };
+    const requested = Number(get('page'));
+    const page = Number.isSafeInteger(requested) && requested > 0 ? Math.min(requested, 100000) : 1;
+    const result = await products
+      .aggregate([
+        { $match: match },
+        {
+          $addFields: {
+            effectivePrice: {
+              $divide: [
+                { $round: [{ $multiply: ['$price', { $subtract: [100, '$discount'] }] }, 0] },
+                100,
+              ],
+            },
+          },
+        },
+        ...(Object.keys(price).length ? [{ $match: { effectivePrice: price } }] : []),
+        {
+          $facet: {
+            rows: [{ $sort: sort }, { $skip: (page - 1) * 12 }, { $limit: 12 }],
+            count: [{ $count: 'total' }],
+          },
+        },
+      ])
+      .next();
+    const [categories, stores, priceBounds] = await Promise.all([
+      products.distinct('category'),
+      products.distinct('storeName'),
+      products
+        .aggregate<{ maxPrice: number }>([
+          {
+            $group: {
+              _id: null,
+              maxPrice: {
+                $max: {
+                  $divide: [
+                    { $round: [{ $multiply: ['$price', { $subtract: [100, '$discount'] }] }, 0] },
+                    100,
+                  ],
+                },
+              },
+            },
+          },
+        ])
+        .next(),
+    ]);
+    res.json({
+      data: {
+        rows: result?.rows ?? [],
+        total: result?.count?.[0]?.total ?? 0,
+        categories: categories.sort(),
+        stores: stores.sort(),
+        maxPrice: priceBounds?.maxPrice ?? 0,
+      },
+    });
+  });
   router.get('/products', async (req, res) => {
     const category = typeof req.query.category === 'string' ? req.query.category : '';
     const cursor = products.find(category ? { category } : {}).sort({ _id: 1 });
