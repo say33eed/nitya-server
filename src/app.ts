@@ -1,5 +1,5 @@
 import express from 'express';
-import type { Db } from 'mongodb';
+import { ObjectId, type Db } from 'mongodb';
 import { catalogue } from './routes/catalogue.ts';
 import { toNodeHandler } from 'better-auth/node';
 import type { Auth } from './auth.ts';
@@ -36,7 +36,115 @@ export function createApp(auth?: Auth, db?: Db) {
     });
   }
   app.use(express.json({ limit: '100kb' }));
-  if (auth && db) app.use('/api', catalogue(auth, db));
+  if (auth && db) {
+    const managers = db.collection<{
+      _id: ObjectId | string;
+      role: string;
+      name: string;
+      email: string;
+      active?: boolean;
+      storeId?: string;
+      updatedAt?: Date;
+    }>('user');
+    app.get('/api/admin/managers', requireRole(auth, 'admin'), async (_req, res) => {
+      const rows = await managers
+        .find({ role: 'manager' }, { projection: { name: 1, email: 1, active: 1, storeId: 1 } })
+        .sort({ name: 1 })
+        .toArray();
+      res.json({
+        data: rows.map((row) => ({
+          id: String(row._id),
+          name: row.name,
+          email: row.email,
+          active: row.active === true,
+        })),
+      });
+    });
+    app.patch('/api/admin/managers/:id', requireRole(auth, 'admin'), async (req, res) => {
+      const id = req.params.id;
+      const active: unknown = req.body?.active;
+      if (typeof id !== 'string' || !id || id.length > 128 || typeof active !== 'boolean') {
+        res.status(400).json({ error: { message: 'Invalid manager or status.' } });
+        return;
+      }
+      const ids: (string | ObjectId)[] = [id];
+      if (ObjectId.isValid(id)) ids.push(new ObjectId(id));
+      const row = await managers.findOneAndUpdate(
+        { _id: { $in: ids }, role: 'manager' },
+        [
+          {
+            $set: {
+              active,
+              updatedAt: new Date(),
+              ...(active ? { storeId: { $ifNull: ['$storeId', { $toString: '$_id' }] } } : {}),
+            },
+          },
+        ],
+        { returnDocument: 'after' },
+      );
+      if (!row) {
+        res.status(404).json({ error: { message: 'Manager not found.' } });
+        return;
+      }
+      res.json({ data: { id: String(row._id), active: row.active === true } });
+    });
+    app.get('/api/admin/stats/customers', requireRole(auth, 'admin'), async (_req, res) => {
+      const [result] = await db
+        .collection('user')
+        .aggregate<{ total: number }>([{ $match: { role: 'customer' } }, { $count: 'total' }])
+        .toArray();
+      res.json({ data: { total: result?.total ?? 0 } });
+    });
+    app.get('/api/admin/overview', requireRole(auth, 'admin'), async (_req, res) => {
+      const [users, products, stores, orders, payments] = await Promise.all([
+        db
+          .collection('user')
+          .aggregate<{ _id: string; total: number }>([
+            { $match: { role: { $in: ['customer', 'manager'] } } },
+            { $group: { _id: '$role', total: { $sum: 1 } } },
+          ])
+          .toArray(),
+        db
+          .collection('products')
+          .aggregate<{ total: number }>([{ $count: 'total' }])
+          .toArray(),
+        db
+          .collection('products')
+          .aggregate<{ total: number }>([
+            { $match: { storeId: { $type: 'string', $ne: '' } } },
+            { $group: { _id: '$storeId' } },
+            { $count: 'total' },
+          ])
+          .toArray(),
+        db
+          .collection('orders')
+          .aggregate<{ _id: string; total: number }>([
+            { $group: { _id: '$status', total: { $sum: 1 } } },
+          ])
+          .toArray(),
+        db
+          .collection('transactions')
+          .aggregate<{ total: number }>([
+            { $match: { status: 'paid' } },
+            { $group: { _id: null, total: { $sum: '$amount' } } },
+          ])
+          .toArray(),
+      ]);
+      res.json({
+        data: {
+          customers: users.find((row) => row._id === 'customer')?.total ?? 0,
+          managers: users.find((row) => row._id === 'manager')?.total ?? 0,
+          stores: stores[0]?.total ?? 0,
+          products: products[0]?.total ?? 0,
+          orders: orders.reduce((sum, row) => sum + row.total, 0),
+          pending: orders.find((row) => row._id === 'pending')?.total ?? 0,
+          delivered: orders.find((row) => row._id === 'delivered')?.total ?? 0,
+          revenue: payments[0]?.total ?? 0,
+        },
+      });
+    });
+    app.use('/api', catalogue(auth, db));
+  }
   app.use('/health', health);
   app.use(notFound);
   app.use(handleError);
