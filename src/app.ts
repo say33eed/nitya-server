@@ -244,6 +244,40 @@ export function createApp(auth?: Auth, db?: Db) {
         },
       });
     });
+    app.get('/api/customer/overview', requireRole(auth, 'customer'), async (_req, res) => {
+      const customerId: string = res.locals.user.id;
+      const orders = db.collection('orders');
+      const [counts, recent] = await Promise.all([
+        orders
+          .aggregate<{ _id: string; total: number }>([
+            { $match: { customerId } },
+            { $group: { _id: '$status', total: { $sum: 1 } } },
+          ])
+          .toArray(),
+        orders
+          .aggregate([
+            { $match: { customerId } },
+            { $sort: { createdAt: -1, _id: -1 } },
+            { $limit: 5 },
+            {
+              $project: {
+                _id: 0,
+                id: { $toString: '$_id' },
+                orderNumber: 1,
+                totalAmount: 1,
+                status: 1,
+              },
+            },
+          ])
+          .toArray(),
+      ]);
+      const total = counts.reduce((sum, row) => sum + row.total, 0);
+      const completed = counts.find((row) => row._id === 'delivered')?.total ?? 0;
+      const cancelled = counts.find((row) => row._id === 'cancelled')?.total ?? 0;
+      res.json({
+        data: { total, completed, cancelled, pending: total - completed - cancelled, recent },
+      });
+    });
     app.use('/api/manager/orders', managerOrders(auth, db));
     app.use('/api/manager/products', managerProducts(auth, db));
     app.use('/api', catalogue(auth, db));
