@@ -67,46 +67,42 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
       const totalAmount = lines.reduce((sum, line) => sum + line.cents * line.quantity, 0) / 100;
       const paymentStatus = state === 'paid' ? 'paid' : 'unpaid';
       const orderId = `${row._id}-${i}`;
-      await db
-        .collection<{ _id: string; [key: string]: unknown }>('orders')
-        .insertOne(
-          {
-            _id: orderId,
-            ...{
-              orderNumber,
-              storeId,
-              storeName: lines[0]!.product.storeName,
-              customerId: row.customerId,
-              customerName: row.customerName,
-              phone: row.phone,
-              address: row.address,
-              items: lines,
-              totalAmount,
-              paymentStatus,
-              status: 'pending',
-              createdAt: new Date(),
-              paymentMethod: row.method,
-            },
+      await db.collection<{ _id: string; [key: string]: unknown }>('orders').insertOne(
+        {
+          _id: orderId,
+          ...{
+            orderNumber,
+            storeId,
+            storeName: lines[0]!.product.storeName,
+            customerId: row.customerId,
+            customerName: row.customerName,
+            phone: row.phone,
+            address: row.address,
+            items: lines,
+            totalAmount,
+            paymentStatus,
+            status: 'pending',
+            createdAt: new Date(),
+            paymentMethod: row.method,
           },
-          { session },
-        );
-      await db
-        .collection<{ _id: string; [key: string]: unknown }>('transactions')
-        .insertOne(
-          {
-            _id: orderId,
-            ...{
-              transactionId: row._id,
-              orderNumber,
-              customerId: row.customerId,
-              customerName: row.customerName,
-              amount: totalAmount,
-              status: paymentStatus,
-              createdAt: new Date(),
-            },
+        },
+        { session },
+      );
+      await db.collection<{ _id: string; [key: string]: unknown }>('transactions').insertOne(
+        {
+          _id: orderId,
+          ...{
+            transactionId: row._id,
+            orderNumber,
+            customerId: row.customerId,
+            customerName: row.customerName,
+            amount: totalAmount,
+            status: paymentStatus,
+            createdAt: new Date(),
           },
-          { session },
-        );
+        },
+        { session },
+      );
     }
     for (const line of row.lines) {
       await cart.updateOne(
@@ -185,19 +181,48 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
       }),
     );
     if (result !== 200) {
-      res
-        .status(result === 404 ? 404 : 409)
-        .json({
-          error: {
-            message:
-              result === 404
-                ? 'Order not found.'
-                : 'Only pending, unpaid Cash on Delivery orders can be cancelled.',
-          },
-        });
+      res.status(result === 404 ? 404 : 409).json({
+        error: {
+          message:
+            result === 404
+              ? 'Order not found.'
+              : 'Only pending, unpaid Cash on Delivery orders can be cancelled.',
+        },
+      });
       return;
     }
     res.json({ data: { status: 'cancelled' } });
+  });
+  const deliveryProfiles = db.collection<{
+    _id: string;
+    name: string;
+    phone: string;
+    address: string;
+  }>('delivery_profiles');
+  router.get('/checkout/delivery', requireRole(auth, 'customer'), async (_req, res) => {
+    const saved = await deliveryProfiles.findOne({ _id: res.locals.user.id });
+    res.set('Cache-Control', 'private, no-store').json({
+      data: saved ? { name: saved.name, phone: saved.phone, address: saved.address } : null,
+    });
+  });
+  router.post('/checkout/delivery', requireRole(auth, 'customer'), async (req, res) => {
+    const { name, phone, address } = req.body ?? {};
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.length > 120 ||
+      typeof phone !== 'string' ||
+      !/^\+?[0-9\s-]{7,20}$/.test(phone) ||
+      typeof address !== 'string' ||
+      address.trim().length < 5 ||
+      address.length > 500
+    ) {
+      res.status(400).json({ error: { message: 'Enter valid delivery information.' } });
+      return;
+    }
+    const data = { name: name.trim(), phone: phone.trim(), address: address.trim() };
+    await deliveryProfiles.updateOne({ _id: res.locals.user.id }, { $set: data }, { upsert: true });
+    res.set('Cache-Control', 'private, no-store').json({ data });
   });
   router.post('/checkout', requireRole(auth, 'customer'), async (req, res) => {
     const { name, phone, address, method, key } = req.body ?? {};
