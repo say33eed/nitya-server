@@ -21,8 +21,22 @@ export function catalogue(auth: Auth, db: Db) {
   const router = Router();
   const products = db.collection<Product>('products');
   const cart = db.collection<CartItem>('cart');
-  router.get('/products', async (_req, res) => {
-    res.json({ data: await products.find({}).sort({ _id: 1 }).limit(8).toArray() });
+  router.get('/categories', async (_req, res) => {
+    const data = await products
+      .aggregate([
+        { $match: { category: { $type: 'string', $ne: '' } } },
+        { $sort: { stock: -1, _id: 1 } },
+        { $group: { _id: '$category', count: { $sum: 1 }, image: { $first: '$image' } } },
+        { $project: { _id: 0, name: '$_id', count: 1, image: 1 } },
+        { $sort: { name: 1 } },
+      ])
+      .toArray();
+    res.json({ data });
+  });
+  router.get('/products', async (req, res) => {
+    const category = typeof req.query.category === 'string' ? req.query.category : '';
+    const cursor = products.find(category ? { category } : {}).sort({ _id: 1 });
+    res.json({ data: await (category ? cursor : cursor.limit(8)).toArray() });
   });
   router.get('/cart', requireRole(auth, 'customer'), async (_req, res) => {
     const userId: string = res.locals.user.id;
