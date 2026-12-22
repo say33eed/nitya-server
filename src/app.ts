@@ -180,6 +180,59 @@ export function createApp(auth?: Auth, db?: Db) {
         },
       });
     });
+    app.get('/api/manager/overview', requireRole(auth, 'manager'), async (_req, res) => {
+      const storeId: string = res.locals.user.storeId;
+      const [inventory, orders] = await Promise.all([
+        db
+          .collection('products')
+          .aggregate<{ total: number; available: number; low: number; out: number }>([
+            { $match: { storeId } },
+            {
+              $group: {
+                _id: null,
+                total: { $sum: 1 },
+                available: { $sum: { $cond: [{ $gt: ['$stock', 0] }, 1, 0] } },
+                low: {
+                  $sum: {
+                    $cond: [{ $and: [{ $gt: ['$stock', 0] }, { $lte: ['$stock', 5] }] }, 1, 0],
+                  },
+                },
+                out: { $sum: { $cond: [{ $lte: ['$stock', 0] }, 1, 0] } },
+              },
+            },
+          ])
+          .toArray(),
+        db
+          .collection('orders')
+          .aggregate<{ total: number; pending: number; completed: number; sales: number }>([
+            { $match: { storeId } },
+            {
+              $group: {
+                _id: null,
+                total: { $sum: 1 },
+                pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } },
+                completed: { $sum: { $cond: [{ $eq: ['$status', 'delivered'] }, 1, 0] } },
+                sales: {
+                  $sum: { $cond: [{ $eq: ['$paymentStatus', 'paid'] }, '$totalAmount', 0] },
+                },
+              },
+            },
+          ])
+          .toArray(),
+      ]);
+      res.json({
+        data: {
+          products: inventory[0]?.total ?? 0,
+          available: inventory[0]?.available ?? 0,
+          low: inventory[0]?.low ?? 0,
+          out: inventory[0]?.out ?? 0,
+          orders: orders[0]?.total ?? 0,
+          pending: orders[0]?.pending ?? 0,
+          delivered: orders[0]?.completed ?? 0,
+          revenue: orders[0]?.sales ?? 0,
+        },
+      });
+    });
     app.use('/api', catalogue(auth, db));
   }
   app.use('/health', health);
