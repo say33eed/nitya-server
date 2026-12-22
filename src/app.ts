@@ -1,4 +1,6 @@
 import express from 'express';
+import { managerProducts } from './routes/manager-products.ts';
+import { uploadProductImage } from './routes/product-images.ts';
 import { ObjectId, type Db } from 'mongodb';
 import { catalogue } from './routes/catalogue.ts';
 import { toNodeHandler } from 'better-auth/node';
@@ -34,6 +36,14 @@ export function createApp(auth?: Auth, db?: Db) {
         error: { code: 'AUTH_UNCONFIGURED', message: 'Authentication is not configured.' },
       });
     });
+  }
+  if (auth) {
+    app.post(
+      '/api/manager/images',
+      requireRole(auth, 'manager'),
+      express.json({ limit: '4100kb' }),
+      uploadProductImage,
+    );
   }
   app.use(express.json({ limit: '100kb' }));
   if (auth && db) {
@@ -233,6 +243,7 @@ export function createApp(auth?: Auth, db?: Db) {
         },
       });
     });
+    app.use('/api/manager/products', managerProducts(auth, db));
     app.use('/api', catalogue(auth, db));
   }
   app.use('/health', health);
