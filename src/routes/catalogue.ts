@@ -21,6 +21,14 @@ export function catalogue(auth: Auth, db: Db) {
   const router = Router();
   const products = db.collection<Product>('products');
   const cart = db.collection<CartItem>('cart');
+  router.get('/basket-products', async (_req, res) => {
+    res.json({
+      data: await products
+        .find({ stock: { $gt: 0 }, price: { $gt: 0 }, discount: { $gte: 0, $lte: 100 } })
+        .sort({ _id: 1 })
+        .toArray(),
+    });
+  });
   router.get('/categories', async (_req, res) => {
     const data = await products
       .aggregate([
