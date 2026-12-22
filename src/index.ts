@@ -20,6 +20,10 @@ const server = createApp(authentication?.auth, authentication?.db).listen(PORT, 
   }
 });
 
+// Keep upstream connections alive longer than the default five-second idle window.
+server.keepAliveTimeout = 15000;
+server.headersTimeout = 60000;
+
 let closing = false;
 function shutdown() {
   if (closing) return;

@@ -17,10 +17,29 @@ export function canAccess(
 
 export function requireRole(auth: Auth, ...roles: Role[]): RequestHandler {
   return async (req, res, next) => {
-    const session = await auth.api.getSession({
-      headers: fromNodeHeaders(req.headers),
-      query: { disableCookieCache: true },
-    });
+    const session = await auth.api
+      .getSession({
+        headers: fromNodeHeaders(req.headers),
+        query: { disableCookieCache: true },
+      })
+      .catch((error: unknown) => {
+        console.error('Session lookup failed', {
+          requestId: res.getHeader('X-Request-Id'),
+          type: error instanceof Error ? error.name : 'UNKNOWN',
+        });
+        return undefined;
+      });
+    if (session === undefined) {
+      res
+        .status(503)
+        .json({
+          error: {
+            code: 'SESSION_UNAVAILABLE',
+            message: 'Session verification temporarily unavailable. Please try again.',
+          },
+        });
+      return;
+    }
     if (!session) {
       res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Sign in first.' } });
       return;
