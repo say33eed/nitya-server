@@ -95,6 +95,43 @@ export function createApp(auth?: Auth, db?: Db) {
         .toArray();
       res.json({ data: { total: result?.total ?? 0 } });
     });
+    app.get('/api/admin/transactions', requireRole(auth, 'admin'), async (req, res) => {
+      const status = req.query.status ?? 'all';
+      if (status !== 'all' && status !== 'paid' && status !== 'unpaid') {
+        res.status(400).json({ error: { message: 'Invalid payment status.' } });
+        return;
+      }
+      const rows = await db
+        .collection('transactions')
+        .aggregate([
+          { $match: status === 'all' ? {} : { status } },
+          { $sort: { createdAt: -1, _id: -1 } },
+          {
+            $lookup: {
+              from: 'user',
+              let: { customer: { $toString: '$customerId' } },
+              pipeline: [
+                { $match: { $expr: { $eq: [{ $toString: '$_id' }, '$$customer'] } } },
+                { $project: { name: 1 } },
+              ],
+              as: 'customer',
+            },
+          },
+          {
+            $project: {
+              _id: 0,
+              id: { $toString: '$_id' },
+              transactionId: { $ifNull: ['$transactionId', { $toString: '$_id' }] },
+              orderNumber: { $ifNull: ['$orderNumber', '$orderId'] },
+              customerName: { $ifNull: ['$customerName', { $arrayElemAt: ['$customer.name', 0] }] },
+              amount: 1,
+              status: 1,
+            },
+          },
+        ])
+        .toArray();
+      res.json({ data: rows });
+    });
     app.get('/api/admin/overview', requireRole(auth, 'admin'), async (_req, res) => {
       const [users, products, stores, orders, payments] = await Promise.all([
         db
