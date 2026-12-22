@@ -187,6 +187,7 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
           products: products[0]?.total ?? 0,
           orders: orders.reduce((sum, row) => sum + row.total, 0),
           pending: orders.find((row) => row._id === 'pending')?.total ?? 0,
+          statusCounts: orders.map((row) => ({ status: row._id, count: row.total })),
           delivered: orders.find((row) => row._id === 'delivered')?.total ?? 0,
           revenue: payments[0]?.total ?? 0,
         },
@@ -194,7 +195,7 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
     });
     app.get('/api/manager/overview', requireRole(auth, 'manager'), async (_req, res) => {
       const storeId: string = res.locals.user.storeId;
-      const [inventory, orders] = await Promise.all([
+      const [inventory, orders, statusCounts] = await Promise.all([
         db
           .collection('products')
           .aggregate<{ total: number; available: number; low: number; out: number }>([
@@ -231,9 +232,17 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
             },
           ])
           .toArray(),
+        db
+          .collection('orders')
+          .aggregate<{ _id: string; total: number }>([
+            { $match: { storeId } },
+            { $group: { _id: '$status', total: { $sum: 1 } } },
+          ])
+          .toArray(),
       ]);
       res.json({
         data: {
+          statusCounts: statusCounts.map((row) => ({ status: row._id, count: row.total })),
           products: inventory[0]?.total ?? 0,
           available: inventory[0]?.available ?? 0,
           low: inventory[0]?.low ?? 0,
@@ -276,7 +285,14 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
       const completed = counts.find((row) => row._id === 'delivered')?.total ?? 0;
       const cancelled = counts.find((row) => row._id === 'cancelled')?.total ?? 0;
       res.json({
-        data: { total, completed, cancelled, pending: total - completed - cancelled, recent },
+        data: {
+          total,
+          completed,
+          cancelled,
+          pending: counts.find((row) => row._id === 'pending')?.total ?? 0,
+          statusCounts: counts.map((row) => ({ status: row._id, count: row.total })),
+          recent,
+        },
       });
     });
     if (client) app.use('/api', checkoutRoutes(auth, db, client));
