@@ -1,3 +1,4 @@
+import { aiRoutes } from './routes/ai.ts';
 import { managerOrders } from './routes/manager-orders.ts';
 import { checkoutRoutes } from './routes/checkout.ts';
 import express from 'express';
@@ -298,6 +299,7 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
     if (client) app.use('/api', checkoutRoutes(auth, db, client));
     if (client) app.use('/api/manager/orders', managerOrders(auth, db, client));
     app.use('/api/manager/products', managerProducts(auth, db));
+    app.use('/api/ai', aiRoutes(auth, db));
     app.use('/api', catalogue(auth, db));
   }
   app.use('/health', health);
