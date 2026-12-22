@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { ObjectId, type Db } from 'mongodb';
+import { ObjectId, type Db, type MongoClient } from 'mongodb';
 import type { Auth } from '../auth.ts';
 import { requireRole } from '../middleware/access.ts';
 
@@ -21,8 +21,10 @@ type Order = {
   paymentStatus: string;
   status: string;
   updatedAt?: Date;
+  paymentMethod: string;
+  items: { product: { _id: string }; quantity: number }[];
 };
-export function managerOrders(auth: Auth, db: Db) {
+export function managerOrders(auth: Auth, db: Db, client: MongoClient) {
   const router = Router();
   const orders = db.collection<Order>('orders');
   router.use(requireRole(auth, 'manager'));
@@ -53,6 +55,7 @@ export function managerOrders(auth: Auth, db: Db) {
             createdAt: 1,
             totalAmount: 1,
             paymentStatus: 1,
+            paymentMethod: 1,
             status: 1,
           },
         },
@@ -77,23 +80,56 @@ export function managerOrders(auth: Auth, db: Db) {
       _id: { $in: ObjectId.isValid(id) ? [id, new ObjectId(id)] : [id] },
       storeId: res.locals.user.storeId,
     };
-    const result = await orders.updateOne(
-      {
-        ...filter,
-        status: previous,
-        ...(status === 'cancelled' ? { paymentStatus: 'unpaid' } : {}),
-      },
-      { $set: { status, updatedAt: new Date() } },
+    const result = await client.withSession((session) =>
+      session.withTransaction(async () => {
+        const order = await orders.findOne(filter, { session });
+        if (!order) return 404;
+        if (order.status !== previous) return 409;
+        const unpaidCod = order.paymentMethod === 'cod' && order.paymentStatus === 'unpaid';
+        if (status === 'cancelled' && !unpaidCod) return 409;
+        if (status === 'delivered' && order.paymentStatus !== 'paid' && !unpaidCod) return 409;
+        const now = new Date();
+        const collect = status === 'delivered' && unpaidCod;
+        const changed = await orders.updateOne(
+          { ...filter, status: previous, paymentStatus: order.paymentStatus },
+          { $set: { status, updatedAt: now, ...(collect ? { paymentStatus: 'paid' } : {}) } },
+          { session },
+        );
+        if (!changed.modifiedCount) return 409;
+        if (status === 'cancelled') {
+          for (const line of order.items) {
+            await db
+              .collection<{ _id: string; storeId: string; stock: number }>('products')
+              .updateOne(
+                { _id: line.product._id, storeId: order.storeId },
+                { $inc: { stock: line.quantity } },
+                { session },
+              );
+          }
+        }
+        if (collect) {
+          const payment = await db
+            .collection<{ _id: string | ObjectId; status: string; paidAt?: Date }>('transactions')
+            .updateOne(
+              { _id: order._id, status: 'unpaid' },
+              { $set: { status: 'paid', paidAt: now } },
+              { session },
+            );
+          if (!payment.modifiedCount)
+            throw new Error('COD transaction record missing or already paid.');
+        }
+        return 200;
+      }),
     );
-    if (!result.matchedCount) {
-      const exists = await orders.findOne(filter, { projection: { _id: 1 } });
+    if (result !== 200) {
       res
-        .status(exists ? 409 : 404)
+        .status(result === 404 ? 404 : 409)
         .json({
           error: {
-            message: exists
-              ? 'Order changed or cannot be cancelled. Refresh and try again.'
-              : 'Order not found.',
+            message:
+              result === 404
+                ? 'Order not found.'
+                : 'Order changed or transition is not allowed. Refresh and try again.',
           },
         });
       return;

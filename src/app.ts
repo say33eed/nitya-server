@@ -247,9 +247,9 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
           available: inventory[0]?.available ?? 0,
           low: inventory[0]?.low ?? 0,
           out: inventory[0]?.out ?? 0,
-          orders: orders[0]?.total ?? 0,
-          pending: orders[0]?.pending ?? 0,
-          delivered: orders[0]?.completed ?? 0,
+          orders: statusCounts.reduce((sum, row) => sum + row.total, 0),
+          pending: statusCounts.find((row) => row._id === 'pending')?.total ?? 0,
+          delivered: statusCounts.find((row) => row._id === 'delivered')?.total ?? 0,
           revenue: orders[0]?.sales ?? 0,
         },
       });
@@ -296,7 +296,7 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
       });
     });
     if (client) app.use('/api', checkoutRoutes(auth, db, client));
-    app.use('/api/manager/orders', managerOrders(auth, db));
+    if (client) app.use('/api/manager/orders', managerOrders(auth, db, client));
     app.use('/api/manager/products', managerProducts(auth, db));
     app.use('/api', catalogue(auth, db));
   }
