@@ -1,8 +1,9 @@
 import { managerOrders } from './routes/manager-orders.ts';
+import { checkoutRoutes } from './routes/checkout.ts';
 import express from 'express';
 import { managerProducts } from './routes/manager-products.ts';
 import { uploadProductImage } from './routes/product-images.ts';
-import { ObjectId, type Db } from 'mongodb';
+import { ObjectId, type Db, type MongoClient } from 'mongodb';
 import { catalogue } from './routes/catalogue.ts';
 import { toNodeHandler } from 'better-auth/node';
 import type { Auth } from './auth.ts';
@@ -11,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { handleError, notFound } from './middleware/errors.ts';
 import { health } from './routes/health.ts';
 
-export function createApp(auth?: Auth, db?: Db) {
+export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
@@ -278,6 +279,7 @@ export function createApp(auth?: Auth, db?: Db) {
         data: { total, completed, cancelled, pending: total - completed - cancelled, recent },
       });
     });
+    if (client) app.use('/api', checkoutRoutes(auth, db, client));
     app.use('/api/manager/orders', managerOrders(auth, db));
     app.use('/api/manager/products', managerProducts(auth, db));
     app.use('/api', catalogue(auth, db));

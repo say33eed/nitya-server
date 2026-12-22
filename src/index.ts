@@ -4,21 +4,25 @@ import { readEnv } from './config/env.ts';
 
 const { PORT, HOST } = readEnv(process.env);
 const authentication = createAuth(process.env);
-const server = createApp(authentication?.auth, authentication?.db).listen(PORT, HOST, (error) => {
-  if (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    console.error(
-      'Unable to start nitya API. Check HOST and PORT.',
-      code && /^E[A-Z0-9]+$/.test(code) ? code : 'UNKNOWN',
-    );
-    process.exitCode = 1;
-    return;
-  }
-  const address = server.address();
-  if (address && typeof address !== 'string') {
-    console.log('nitya API listening', address.address, address.port);
-  }
-});
+const server = createApp(authentication?.auth, authentication?.db, authentication?.client).listen(
+  PORT,
+  HOST,
+  (error) => {
+    if (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      console.error(
+        'Unable to start nitya API. Check HOST and PORT.',
+        code && /^E[A-Z0-9]+$/.test(code) ? code : 'UNKNOWN',
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const address = server.address();
+    if (address && typeof address !== 'string') {
+      console.log('nitya API listening', address.address, address.port);
+    }
+  },
+);
 
 // Keep upstream connections alive longer than the default five-second idle window.
 server.keepAliveTimeout = 15000;

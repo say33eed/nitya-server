@@ -1,0 +1,333 @@
+import { Router, urlencoded } from 'express';
+import { randomUUID } from 'node:crypto';
+import type { Db, MongoClient, ClientSession } from 'mongodb';
+import type { Auth } from '../auth.ts';
+import { requireRole } from '../middleware/access.ts';
+
+type Product = {
+  _id: string;
+  name: string;
+  storeId: string;
+  storeName: string;
+  price: number;
+  discount: number;
+  stock: number;
+  unit: string;
+  image: string;
+};
+type Cart = { _id: string; userId: string; productId: string; quantity: number };
+type Line = { product: Product; quantity: number; cents: number; cartId: string };
+type Checkout = {
+  _id: string;
+  customerId: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  lines: Line[];
+  cents: number;
+  method: 'cod' | 'online';
+  state: 'reserved' | 'paid' | 'placed' | 'failed' | 'cancelled';
+  token: string;
+  createdAt: Date;
+  gatewayUrl?: string;
+};
+const gateway = 'https://sandbox.sslcommerz.com';
+export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
+  const router = Router();
+  const checkouts = db.collection<Checkout>('checkouts');
+  const products = db.collection<Product>('products');
+  const cart = db.collection<Cart>('cart');
+  const origin = () => new URL(process.env.BETTER_AUTH_URL || 'http://localhost:3000').origin;
+  const credentials = () => ({
+    store_id: process.env.SSLCOMMERZ_STORE_ID || '',
+    store_passwd: process.env.SSLCOMMERZ_STORE_PASSWORD || '',
+  });
+  async function finish(row: Checkout, state: Checkout['state'], session: ClientSession) {
+    const result = await checkouts.updateOne(
+      { _id: row._id, state: 'reserved' },
+      { $set: { state } },
+      { session },
+    );
+    if (!result.modifiedCount) return;
+    if (state === 'failed' || state === 'cancelled') {
+      for (const line of row.lines)
+        await products.updateOne(
+          { _id: line.product._id },
+          { $inc: { stock: line.quantity } },
+          { session },
+        );
+      return;
+    }
+    const groups = new Map<string, Line[]>();
+    for (const line of row.lines)
+      groups.set(line.product.storeId, [...(groups.get(line.product.storeId) || []), line]);
+    let i = 0;
+    for (const [storeId, lines] of groups) {
+      const orderNumber = `NTY-${row._id.slice(0, 12)}-${++i}`;
+      const totalAmount = lines.reduce((sum, line) => sum + line.cents * line.quantity, 0) / 100;
+      const paymentStatus = state === 'paid' ? 'paid' : 'unpaid';
+      const orderId = `${row._id}-${i}`;
+      await db
+        .collection<{ _id: string; [key: string]: unknown }>('orders')
+        .insertOne(
+          {
+            _id: orderId,
+            ...{
+              orderNumber,
+              storeId,
+              storeName: lines[0]!.product.storeName,
+              customerId: row.customerId,
+              customerName: row.customerName,
+              phone: row.phone,
+              address: row.address,
+              items: lines,
+              totalAmount,
+              paymentStatus,
+              status: 'pending',
+              createdAt: new Date(),
+              paymentMethod: row.method,
+            },
+          },
+          { session },
+        );
+      await db
+        .collection<{ _id: string; [key: string]: unknown }>('transactions')
+        .insertOne(
+          {
+            _id: orderId,
+            ...{
+              transactionId: row._id,
+              orderNumber,
+              customerId: row.customerId,
+              customerName: row.customerName,
+              amount: totalAmount,
+              status: paymentStatus,
+              createdAt: new Date(),
+            },
+          },
+          { session },
+        );
+    }
+    for (const line of row.lines) {
+      await cart.updateOne(
+        { _id: line.cartId, userId: row.customerId, quantity: { $gte: line.quantity } },
+        { $inc: { quantity: -line.quantity } },
+        { session },
+      );
+      await cart.deleteOne(
+        { _id: line.cartId, userId: row.customerId, quantity: { $lte: 0 } },
+        { session },
+      );
+    }
+  }
+  router.post('/checkout', requireRole(auth, 'customer'), async (req, res) => {
+    const { name, phone, address, method, key } = req.body ?? {};
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.length > 120 ||
+      typeof phone !== 'string' ||
+      !/^\+?[0-9\s-]{7,20}$/.test(phone) ||
+      typeof address !== 'string' ||
+      address.trim().length < 5 ||
+      address.length > 500 ||
+      !['cod', 'online'].includes(method) ||
+      typeof key !== 'string' ||
+      !/^[a-f0-9-]{36}$/.test(key)
+    ) {
+      res.status(400).json({ error: { message: 'Enter valid delivery information.' } });
+      return;
+    }
+    const customerId: string = res.locals.user.id;
+    const existing = await checkouts.findOne({ _id: key, customerId });
+    if (existing) {
+      res.json({ data: { state: existing.state, url: existing.gatewayUrl } });
+      return;
+    }
+    if (method === 'online' && Object.values(credentials()).some((v) => !v)) {
+      res.status(503).json({ error: { message: 'Online payment is not configured.' } });
+      return;
+    }
+    let row: Checkout | undefined;
+    try {
+      await client.withSession((session) =>
+        session.withTransaction(async () => {
+          const rows = await cart.find({ userId: customerId }, { session }).toArray();
+          if (!rows.length) throw new Error('Cart is empty.');
+          const lines: Line[] = [];
+          for (const item of rows) {
+            const product = await products.findOne({ _id: item.productId }, { session });
+            if (
+              !product ||
+              !Number.isSafeInteger(item.quantity) ||
+              item.quantity < 1 ||
+              product.stock < item.quantity
+            )
+              throw new Error('Some products are unavailable. Review your cart.');
+            const cents = Math.round(product.price * (100 - product.discount));
+            if (!Number.isSafeInteger(cents) || cents < 0)
+              throw new Error('Invalid product price.');
+            const changed = await products.updateOne(
+              { _id: product._id, stock: { $gte: item.quantity } },
+              { $inc: { stock: -item.quantity } },
+              { session },
+            );
+            if (!changed.modifiedCount) throw new Error('Stock changed. Review your cart.');
+            lines.push({ product, quantity: item.quantity, cents, cartId: item._id });
+          }
+          row = {
+            _id: key,
+            customerId,
+            customerName: name.trim(),
+            phone,
+            address: address.trim(),
+            method,
+            lines,
+            cents: lines.reduce((sum, line) => sum + line.cents * line.quantity, 0),
+            state: 'reserved',
+            token: randomUUID(),
+            createdAt: new Date(),
+          };
+          if (row.cents <= 0) throw new Error('Order total must be positive.');
+          await checkouts.insertOne(row, { session });
+          if (method === 'cod') await finish(row, 'placed', session);
+        }),
+      );
+    } catch {
+      res
+        .status(409)
+        .json({ error: { message: 'Unable to reserve cart. Check stock and try again.' } });
+      return;
+    }
+    if (!row) return;
+    if (method === 'cod') {
+      res.json({ data: { state: 'placed' } });
+      return;
+    }
+    const reserved: Checkout = row;
+    const callback = (kind: string) =>
+      `${origin()}/api/payments/${kind}?id=${key}&token=${reserved.token}`;
+    try {
+      const body = new URLSearchParams({
+        ...credentials(),
+        total_amount: (reserved.cents / 100).toFixed(2),
+        currency: 'BDT',
+        tran_id: key,
+        success_url: callback('success'),
+        fail_url: callback('fail'),
+        cancel_url: callback('cancel'),
+        ipn_url: callback('ipn'),
+        cus_name: name,
+        cus_email: res.locals.user.email,
+        cus_add1: address,
+        cus_city: 'Dhaka',
+        cus_country: 'Bangladesh',
+        cus_phone: phone,
+        shipping_method: 'NO',
+        product_name: 'Grocery products',
+        product_category: 'Grocery',
+        product_profile: 'general',
+      });
+      const response = await fetch(`${gateway}/gwprocess/v4/api.php`, {
+        method: 'POST',
+        body,
+        signal: AbortSignal.timeout(20000),
+      });
+      const data = (await response.json()) as { status?: string; GatewayPageURL?: string };
+      if (
+        !response.ok ||
+        data.status !== 'SUCCESS' ||
+        !data.GatewayPageURL ||
+        new URL(data.GatewayPageURL).origin !== gateway
+      )
+        throw new Error('Gateway unavailable');
+      await checkouts.updateOne({ _id: key }, { $set: { gatewayUrl: data.GatewayPageURL } });
+      res.json({ data: { state: 'reserved', url: data.GatewayPageURL } });
+    } catch {
+      await client.withSession((session) =>
+        session.withTransaction(() => finish(reserved, 'failed', session)),
+      );
+      res.status(502).json({ error: { message: 'Unable to start sandbox payment. Try again.' } });
+    }
+  });
+  router.get('/checkout/:id', requireRole(auth, 'customer'), async (req, res) => {
+    const row = await checkouts.findOne({ _id: req.params.id, customerId: res.locals.user.id });
+    if (!row) {
+      res.status(404).json({ error: { message: 'Checkout not found.' } });
+      return;
+    }
+    res.json({ data: { state: row.state } });
+  });
+  router.post(
+    '/payments/:kind',
+    urlencoded({ extended: false, limit: '32kb' }),
+    async (req, res) => {
+      const kind = req.params.kind;
+      const id = req.query.id;
+      const token = req.query.token;
+      if (
+        typeof id !== 'string' ||
+        typeof token !== 'string' ||
+        !['success', 'fail', 'cancel', 'ipn'].includes(kind)
+      ) {
+        res.sendStatus(400);
+        return;
+      }
+      const row = await checkouts.findOne({ _id: id, token, method: 'online' });
+      if (!row) {
+        res.sendStatus(404);
+        return;
+      }
+      if (row.state === 'reserved') {
+        if (kind === 'success' || kind === 'ipn') {
+          if (typeof req.body?.val_id !== 'string') {
+            res.sendStatus(400);
+            return;
+          }
+          const query = new URLSearchParams({
+            ...credentials(),
+            val_id: req.body.val_id,
+            format: 'json',
+          });
+          const response = await fetch(
+            `${gateway}/validator/api/validationserverAPI.php?${query}`,
+            { signal: AbortSignal.timeout(20000) },
+          );
+          const data = (await response.json()) as {
+            status?: string;
+            tran_id?: string;
+            amount?: string;
+            currency?: string;
+            risk_level?: string;
+          };
+          if (
+            !response.ok ||
+            !['VALID', 'VALIDATED'].includes(data.status || '') ||
+            data.tran_id !== id ||
+            Math.round(Number(data.amount) * 100) !== row.cents ||
+            data.currency !== 'BDT' ||
+            String(data.risk_level) === '1'
+          ) {
+            res.sendStatus(400);
+            return;
+          }
+          await client.withSession((session) =>
+            session.withTransaction(() => finish(row, 'paid', session)),
+          );
+        } else {
+          await client.withSession((session) =>
+            session.withTransaction(() =>
+              finish(row, kind === 'cancel' ? 'cancelled' : 'failed', session),
+            ),
+          );
+        }
+      }
+      if (kind === 'ipn') {
+        res.sendStatus(200);
+        return;
+      }
+      res.redirect(303, `${origin()}/dashboard?view=checkout&receipt=${encodeURIComponent(id)}`);
+    },
+  );
+  return router;
+}
