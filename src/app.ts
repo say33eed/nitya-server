@@ -1,3 +1,4 @@
+import { managerOrders } from './routes/manager-orders.ts';
 import express from 'express';
 import { managerProducts } from './routes/manager-products.ts';
 import { uploadProductImage } from './routes/product-images.ts';
@@ -243,6 +244,7 @@ export function createApp(auth?: Auth, db?: Db) {
         },
       });
     });
+    app.use('/api/manager/orders', managerOrders(auth, db));
     app.use('/api/manager/products', managerProducts(auth, db));
     app.use('/api', catalogue(auth, db));
   }
