@@ -14,7 +14,7 @@ export const handleError: ErrorRequestHandler = (err, _req, res, next) => {
     ? ([400, 'INVALID_JSON', 'Invalid JSON.'] as const)
     : tooLarge
       ? ([413, 'BODY_TOO_LARGE', 'Request body too large.'] as const)
-      : ([500, 'INTERNAL_ERROR', 'Unexpected server error.'] as const);
+      : ([500, 'INTERNAL_ERROR', 'Service temporarily unavailable. Please try again.'] as const);
 
   if (status === 500) {
     console.error('Internal server error', { requestId: res.getHeader('X-Request-Id'), code });
