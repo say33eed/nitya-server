@@ -2,6 +2,7 @@ import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getOAuthState } from 'better-auth/api';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
 import { MongoClient } from 'mongodb';
+import { recoveryConfigured, sendRecoveryEmail } from './recovery-email.ts';
 
 export function validPassword(value: unknown): boolean {
   return (
@@ -60,29 +61,17 @@ export function createAuth(env: NodeJS.ProcessEnv) {
       minPasswordLength: 6,
       maxPasswordLength: 128,
       autoSignIn: false,
-      ...(env.RESEND_API_KEY && env.RESET_EMAIL_FROM
+      resetPasswordTokenExpiresIn: 1800,
+      revokeSessionsOnPasswordReset: true,
+      ...(recoveryConfigured(env)
         ? {
-            sendResetPassword: async ({
-              user,
-              url: resetUrl,
-            }: {
-              user: { email: string };
-              url: string;
-            }) => {
-              const response = await fetch('https://api.resend.com/emails', {
-                method: 'POST',
-                headers: {
-                  Authorization: `Bearer ${env.RESEND_API_KEY}`,
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                  from: env.RESET_EMAIL_FROM,
-                  to: [user.email],
-                  subject: 'Reset your nitya password',
-                  text: `Reset your password using this link: ${resetUrl}`,
-                }),
-              });
-              if (!response.ok) throw new Error('Password recovery email could not be sent.');
+            sendResetPassword: async ({ user, url: resetUrl }) => {
+              try {
+                await sendRecoveryEmail(env, user.email, resetUrl);
+              } catch {
+                // Keep the public response independent of account existence.
+                console.error('Password recovery email delivery failed.');
+              }
             },
           }
         : {}),
@@ -116,10 +105,7 @@ export function createAuth(env: NodeJS.ProcessEnv) {
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (
-          ctx.path === '/request-password-reset' &&
-          (!env.RESEND_API_KEY || !env.RESET_EMAIL_FROM)
-        ) {
+        if (ctx.path === '/request-password-reset' && !recoveryConfigured(env)) {
           throw new APIError('BAD_REQUEST', {
             message: 'Password recovery email is not configured.',
           });
