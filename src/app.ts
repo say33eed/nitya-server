@@ -159,9 +159,19 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
           .aggregate<{ total: number }>([{ $count: 'total' }])
           .toArray(),
         db
-          .collection('products')
+          .collection('user')
           .aggregate<{ total: number }>([
-            { $match: { storeId: { $type: 'string', $ne: '' } } },
+            { $match: { role: 'manager', storeId: { $type: 'string', $ne: '' } } },
+            { $project: { _id: 0, storeId: 1 } },
+            {
+              $unionWith: {
+                coll: 'products',
+                pipeline: [
+                  { $match: { storeId: { $type: 'string', $ne: '' } } },
+                  { $project: { _id: 0, storeId: 1 } },
+                ],
+              },
+            },
             { $group: { _id: '$storeId' } },
             { $count: 'total' },
           ])
