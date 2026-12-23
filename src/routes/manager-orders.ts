@@ -122,16 +122,14 @@ export function managerOrders(auth: Auth, db: Db, client: MongoClient) {
       }),
     );
     if (result !== 200) {
-      res
-        .status(result === 404 ? 404 : 409)
-        .json({
-          error: {
-            message:
-              result === 404
-                ? 'Order not found.'
-                : 'Order changed or transition is not allowed. Refresh and try again.',
-          },
-        });
+      res.status(result === 404 ? 404 : 409).json({
+        error: {
+          message:
+            result === 404
+              ? 'Order not found.'
+              : 'Order changed or transition is not allowed. Refresh and try again.',
+        },
+      });
       return;
     }
     res.json({ data: { status } });

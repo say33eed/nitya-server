@@ -30,14 +30,12 @@ export function requireRole(auth: Auth, ...roles: Role[]): RequestHandler {
         return undefined;
       });
     if (session === undefined) {
-      res
-        .status(503)
-        .json({
-          error: {
-            code: 'SESSION_UNAVAILABLE',
-            message: 'Session verification temporarily unavailable. Please try again.',
-          },
-        });
+      res.status(503).json({
+        error: {
+          code: 'SESSION_UNAVAILABLE',
+          message: 'Session verification temporarily unavailable. Please try again.',
+        },
+      });
       return;
     }
     if (!session) {

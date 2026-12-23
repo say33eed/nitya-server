@@ -142,16 +142,14 @@ export function aiRoutes(auth: Auth, db: Db) {
         },
       );
       if (!response.ok) {
-        res
-          .status(response.status === 429 ? 429 : 503)
-          .json({
-            error: {
-              message:
-                response.status === 429
-                  ? 'AI usage limit reached. Please try again later.'
-                  : 'Assistant temporarily unavailable. Try again later.',
-            },
-          });
+        res.status(response.status === 429 ? 429 : 503).json({
+          error: {
+            message:
+              response.status === 429
+                ? 'AI usage limit reached. Please try again later.'
+                : 'Assistant temporarily unavailable. Try again later.',
+          },
+        });
         return;
       }
       const body = (await response.json()) as {
