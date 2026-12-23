@@ -141,6 +141,33 @@ export function createAuth(env: NodeJS.ProcessEnv) {
             message: 'Use 6–128 characters with uppercase and lowercase letters.',
           });
         }
+        if (ctx.path === '/reset-password') {
+          const token = ctx.body?.token ?? ctx.query?.token;
+          const password = ctx.body?.newPassword;
+          if (typeof token !== 'string' || !token || typeof password !== 'string') {
+            throw new APIError('BAD_REQUEST', {
+              message: 'This reset link is invalid or expired.',
+            });
+          }
+          const verification = await ctx.context.internalAdapter.findVerificationValue(
+            `reset-password:${token}`,
+          );
+          if (!verification || new Date(verification.expiresAt).getTime() <= Date.now()) {
+            throw new APIError('BAD_REQUEST', {
+              message: 'This reset link is invalid or expired.',
+            });
+          }
+          const accounts = await ctx.context.internalAdapter.findAccounts(verification.value);
+          const credential = accounts.find((account) => account.providerId === 'credential');
+          if (
+            credential?.password &&
+            (await ctx.context.password.verify({ hash: credential.password, password }))
+          ) {
+            throw new APIError('BAD_REQUEST', {
+              message: 'Choose a new password different from your current password.',
+            });
+          }
+        }
       }),
     },
     databaseHooks: {
