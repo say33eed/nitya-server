@@ -30,7 +30,11 @@ type Checkout = {
   token: string;
   createdAt: Date;
   gatewayUrl?: string;
+  gatewaySession?: string;
+  expiresAt?: Date;
+  nextCheckAt?: Date;
 };
+const reservationMs = 30 * 60 * 1000;
 const gateway = 'https://sandbox.sslcommerz.com';
 export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
   const router = Router();
@@ -116,6 +120,146 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
       );
     }
   }
+  async function settle(row: Checkout, state: Checkout['state']) {
+    await client.withSession((session) =>
+      session.withTransaction(() => finish(row, state, session)),
+    );
+  }
+  type GatewayRecord = {
+    status?: string;
+    tran_id?: string;
+    amount?: string;
+    currency?: string;
+    risk_level?: string;
+    val_id?: string;
+  };
+  async function validate(row: Checkout, valId: string) {
+    const query = new URLSearchParams({ ...credentials(), val_id: valId, format: 'json' });
+    const response = await fetch(`${gateway}/validator/api/validationserverAPI.php?${query}`, {
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = (await response.json()) as GatewayRecord;
+    return (
+      response.ok &&
+      ['VALID', 'VALIDATED'].includes(data.status || '') &&
+      data.tran_id === row._id &&
+      Math.round(Number(data.amount) * 100) === row.cents &&
+      data.currency === 'BDT' &&
+      String(data.risk_level) === '0'
+    );
+  }
+  async function reconcile(row: Checkout) {
+    if (row.state !== 'reserved' || row.method !== 'online') return;
+    const query = new URLSearchParams({
+      ...credentials(),
+      tran_id: row._id,
+      format: 'json',
+      v: '1',
+    });
+    const response = await fetch(
+      `${gateway}/validator/api/merchantTransIDvalidationAPI.php?${query}`,
+      { signal: AbortSignal.timeout(15000) },
+    );
+    const data = (await response.json()) as { APIConnect?: string; element?: GatewayRecord[] };
+    if (
+      !response.ok ||
+      data.APIConnect !== 'DONE' ||
+      !Array.isArray(data.element) ||
+      !data.element.length
+    )
+      return;
+    const records = data.element;
+    if (records.some((record) => record.tran_id !== row._id)) return;
+    const paid = records.filter((record) => ['VALID', 'VALIDATED'].includes(record.status || ''));
+    if (paid.length) {
+      for (const record of paid) {
+        if (record.val_id && (await validate(row, record.val_id))) {
+          await settle(row, 'paid');
+          return;
+        }
+      }
+      return;
+    }
+    // A local deadline only triggers reconciliation; it cannot invalidate a gateway session.
+    if (records.every((record) => ['EXPIRED', 'CANCELLED'].includes(record.status || ''))) {
+      await settle(row, 'cancelled');
+    } else if (records.every((record) => record.status === 'FAILED') && row.gatewaySession) {
+      const sessionQuery = new URLSearchParams({
+        ...credentials(),
+        sessionkey: row.gatewaySession,
+        format: 'json',
+        v: '1',
+      });
+      const sessionResponse = await fetch(
+        `${gateway}/validator/api/merchantTransIDvalidationAPI.php?${sessionQuery}`,
+        { signal: AbortSignal.timeout(15000) },
+      );
+      const sessionData = (await sessionResponse.json()) as GatewayRecord & { APIConnect?: string };
+      if (
+        sessionResponse.ok &&
+        sessionData.APIConnect === 'DONE' &&
+        sessionData.tran_id === row._id &&
+        ['FAILED', 'EXPIRED', 'CANCELLED'].includes(sessionData.status || '')
+      )
+        await settle(row, 'failed');
+    }
+  }
+  let sweeping = false;
+  async function sweep() {
+    if (sweeping || Object.values(credentials()).some((value) => !value)) return;
+    sweeping = true;
+    try {
+      const now = new Date();
+      const rows = await checkouts
+        .find({
+          state: 'reserved',
+          method: 'online',
+          $and: [
+            {
+              $or: [
+                { expiresAt: { $lte: now } },
+                {
+                  expiresAt: { $exists: false },
+                  createdAt: { $lte: new Date(now.getTime() - reservationMs) },
+                },
+              ],
+            },
+            { $or: [{ nextCheckAt: { $exists: false } }, { nextCheckAt: { $lte: now } }] },
+          ],
+        })
+        .sort({ nextCheckAt: 1, createdAt: 1 })
+        .limit(5)
+        .toArray();
+      for (const row of rows) {
+        const claimed = await checkouts.updateOne(
+          {
+            _id: row._id,
+            state: 'reserved',
+            $or: [{ nextCheckAt: { $exists: false } }, { nextCheckAt: { $lte: now } }],
+          },
+          { $set: { nextCheckAt: new Date(Date.now() + 5 * 60 * 1000) } },
+        );
+        if (!claimed.modifiedCount) continue;
+        try {
+          await reconcile(row);
+        } catch {
+          console.warn('Checkout reconciliation deferred');
+        }
+      }
+    } catch {
+      console.warn('Checkout reconciliation scan deferred');
+    } finally {
+      sweeping = false;
+    }
+  }
+  const timer = setInterval(() => {
+    void sweep();
+  }, 60_000);
+  timer.unref();
+  router.use((_req, _res, next) => {
+    void sweep();
+    next();
+  });
   const orders = db.collection<{
     _id: string;
     customerId: string;
@@ -245,7 +389,17 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
     const customerId: string = res.locals.user.id;
     const existing = await checkouts.findOne({ _id: key, customerId });
     if (existing) {
-      res.json({ data: { state: existing.state, url: existing.gatewayUrl } });
+      res.json({
+        data: {
+          state: existing.state,
+          url:
+            existing.state === 'reserved' &&
+            (existing.expiresAt?.getTime() ?? existing.createdAt.getTime() + reservationMs) >
+              Date.now()
+              ? existing.gatewayUrl
+              : undefined,
+        },
+      });
       return;
     }
     if (method === 'online' && Object.values(credentials()).some((v) => !v)) {
@@ -291,6 +445,7 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
             state: 'reserved',
             token: randomUUID(),
             createdAt: new Date(),
+            expiresAt: new Date(Date.now() + reservationMs),
           };
           if (row.cents <= 0) throw new Error('Order total must be positive.');
           await checkouts.insertOne(row, { session });
@@ -337,7 +492,11 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
         body,
         signal: AbortSignal.timeout(20000),
       });
-      const data = (await response.json()) as { status?: string; GatewayPageURL?: string };
+      const data = (await response.json()) as {
+        status?: string;
+        GatewayPageURL?: string;
+        sessionkey?: string;
+      };
       if (
         !response.ok ||
         data.status !== 'SUCCESS' ||
@@ -345,12 +504,23 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
         new URL(data.GatewayPageURL).origin !== gateway
       )
         throw new Error('Gateway unavailable');
-      await checkouts.updateOne({ _id: key }, { $set: { gatewayUrl: data.GatewayPageURL } });
+      await checkouts.updateOne(
+        { _id: key, state: 'reserved' },
+        {
+          $set: {
+            gatewayUrl: data.GatewayPageURL,
+            ...(data.sessionkey ? { gatewaySession: data.sessionkey } : {}),
+          },
+        },
+      );
       res.json({ data: { state: 'reserved', url: data.GatewayPageURL } });
     } catch {
-      await client.withSession((session) =>
-        session.withTransaction(() => finish(reserved, 'failed', session)),
-      );
+      // A timeout does not prove the gateway failed to create a payable session.
+      try {
+        await reconcile(reserved);
+      } catch {
+        /* Retry through reconciliation. */
+      }
       res.status(502).json({ error: { message: 'Unable to start sandbox payment. Try again.' } });
     }
   });
@@ -360,7 +530,15 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
       res.status(404).json({ error: { message: 'Checkout not found.' } });
       return;
     }
-    res.json({ data: { state: row.state } });
+    if (row.state === 'reserved') {
+      try {
+        await reconcile(row);
+      } catch {
+        /* Keep pending until gateway is reachable. */
+      }
+    }
+    const current = await checkouts.findOne({ _id: row._id, customerId: row.customerId });
+    res.json({ data: { state: current?.state ?? row.state } });
   });
   router.post(
     '/payments/:kind',
@@ -383,47 +561,19 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
         return;
       }
       if (row.state === 'reserved') {
-        if (kind === 'success' || kind === 'ipn') {
-          if (typeof req.body?.val_id !== 'string') {
-            res.sendStatus(400);
-            return;
+        try {
+          if ((kind === 'success' || kind === 'ipn') && typeof req.body?.val_id === 'string') {
+            if (!(await validate(row, req.body.val_id))) {
+              res.sendStatus(400);
+              return;
+            }
+            await settle(row, 'paid');
+          } else {
+            await reconcile(row);
           }
-          const query = new URLSearchParams({
-            ...credentials(),
-            val_id: req.body.val_id,
-            format: 'json',
-          });
-          const response = await fetch(
-            `${gateway}/validator/api/validationserverAPI.php?${query}`,
-            { signal: AbortSignal.timeout(20000) },
-          );
-          const data = (await response.json()) as {
-            status?: string;
-            tran_id?: string;
-            amount?: string;
-            currency?: string;
-            risk_level?: string;
-          };
-          if (
-            !response.ok ||
-            !['VALID', 'VALIDATED'].includes(data.status || '') ||
-            data.tran_id !== id ||
-            Math.round(Number(data.amount) * 100) !== row.cents ||
-            data.currency !== 'BDT' ||
-            String(data.risk_level) === '1'
-          ) {
-            res.sendStatus(400);
-            return;
-          }
-          await client.withSession((session) =>
-            session.withTransaction(() => finish(row, 'paid', session)),
-          );
-        } else {
-          await client.withSession((session) =>
-            session.withTransaction(() =>
-              finish(row, kind === 'cancel' ? 'cancelled' : 'failed', session),
-            ),
-          );
+        } catch {
+          res.sendStatus(503);
+          return;
         }
       }
       if (kind === 'ipn') {
