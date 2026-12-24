@@ -37,6 +37,7 @@ export function requireRole(auth: Auth, ...roles: Role[]): RequestHandler {
         ? await verifyAccessToken(secret, token).catch(() => null)
         : null;
     if (!identity) {
+      res.set('X-Nitya-Access-Renew', '1');
       res.status(401).json({ error: { code: 'INVALID_ACCESS_TOKEN', message: 'Sign in first.' } });
       return;
     }
@@ -61,11 +62,12 @@ export function requireRole(auth: Auth, ...roles: Role[]): RequestHandler {
       });
       return;
     }
-    if (
-      !session ||
-      session.user.id !== identity.userId ||
-      session.session.id !== identity.sessionId
-    ) {
+    if (!session) {
+      res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Sign in first.' } });
+      return;
+    }
+    if (session.user.id !== identity.userId || session.session.id !== identity.sessionId) {
+      res.set('X-Nitya-Access-Renew', '1');
       res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Sign in first.' } });
       return;
     }
