@@ -7,6 +7,7 @@ import express from 'express';
 import { managerProducts } from './routes/manager-products.ts';
 import { uploadProductImage } from './routes/product-images.ts';
 import { ObjectId, type Db, type MongoClient } from 'mongodb';
+import { adminUsers } from './routes/admin-users.ts';
 import { catalogue } from './routes/catalogue.ts';
 import { toNodeHandler } from 'better-auth/node';
 import type { Auth } from './auth.ts';
@@ -34,7 +35,7 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
         query: { disableCookieCache: true },
       });
       const secret = auth.options.secret;
-      if (!session || typeof secret !== 'string') {
+      if (!session || session.user.blocked === true || typeof secret !== 'string') {
         res.status(401).json({ error: { message: 'Sign in first.' } });
         return;
       }
@@ -73,6 +74,7 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
   }
   app.use(express.json({ limit: '100kb' }));
   if (auth && db) {
+    app.use('/api/admin/users', adminUsers(auth, db));
     const managers = db.collection<{
       _id: ObjectId | string;
       role: string;
@@ -106,7 +108,7 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
       const ids: (string | ObjectId)[] = [id];
       if (ObjectId.isValid(id)) ids.push(new ObjectId(id));
       const row = await managers.findOneAndUpdate(
-        { _id: { $in: ids }, role: 'manager' },
+        { _id: { $in: ids }, role: 'manager', blocked: { $ne: true } },
         [
           {
             $set: {

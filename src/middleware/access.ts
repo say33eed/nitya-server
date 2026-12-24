@@ -6,11 +6,17 @@ import type { Auth } from '../auth.ts';
 export type Role = 'customer' | 'manager' | 'admin';
 
 export function canAccess(
-  user: { role?: string | null; active?: boolean | null; storeId?: string | null },
+  user: {
+    role?: string | null;
+    active?: boolean | null;
+    blocked?: boolean | null;
+    storeId?: string | null;
+  },
   roles: readonly Role[],
 ) {
   return (
     user.active === true &&
+    user.blocked !== true &&
     roles.some((role) => role === user.role) &&
     (user.role !== 'manager' || Boolean(user.storeId))
   );

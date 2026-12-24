@@ -2,7 +2,7 @@ import { accessCookie, accessLifetime, issueAccessToken } from './access-token.t
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getOAuthState } from 'better-auth/api';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
-import { MongoClient } from 'mongodb';
+import { MongoClient, ObjectId } from 'mongodb';
 import { recoveryConfigured, sendRecoveryEmail } from './recovery-email.ts';
 
 export function validPassword(value: unknown): boolean {
@@ -100,6 +100,7 @@ export function createAuth(env: NodeJS.ProcessEnv) {
       additionalFields: {
         requestedRole: { type: 'string', required: false },
         role: { type: 'string', required: false, defaultValue: 'customer', input: false },
+        blocked: { type: 'boolean', required: false, defaultValue: false, input: false },
         active: { type: 'boolean', required: false, defaultValue: true, input: false },
         storeId: { type: 'string', required: false, input: false },
       },
@@ -150,7 +151,9 @@ export function createAuth(env: NodeJS.ProcessEnv) {
         if (
           ctx.path === '/update-user' &&
           ctx.body &&
-          ['requestedRole', 'role', 'active', 'storeId'].some((key) => Object.hasOwn(ctx.body, key))
+          ['requestedRole', 'role', 'active', 'blocked', 'storeId'].some((key) =>
+            Object.hasOwn(ctx.body, key),
+          )
         ) {
           throw new APIError('BAD_REQUEST', {
             message: 'Account access fields cannot be changed here.',
@@ -197,6 +200,20 @@ export function createAuth(env: NodeJS.ProcessEnv) {
       }),
     },
     databaseHooks: {
+      session: {
+        create: {
+          before: async (session) => {
+            const ids: (string | ObjectId)[] = [session.userId];
+            if (ObjectId.isValid(session.userId)) ids.push(new ObjectId(session.userId));
+            const user = await db
+              .collection<{ _id: string | ObjectId; blocked?: boolean }>('user')
+              .findOne({ _id: { $in: ids } });
+            if (user?.blocked === true)
+              throw new APIError('FORBIDDEN', { message: 'Your account is blocked.' });
+            return { data: session };
+          },
+        },
+      },
       user: {
         create: {
           before: async (user, ctx) => {
