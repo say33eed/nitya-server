@@ -1,3 +1,5 @@
+import { accessCookie, accessLifetime, issueAccessToken } from './access-token.ts';
+import { fromNodeHeaders } from 'better-auth/node';
 import { aiRoutes } from './routes/ai.ts';
 import { managerOrders } from './routes/manager-orders.ts';
 import { checkoutRoutes } from './routes/checkout.ts';
@@ -25,6 +27,27 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
   // Better Auth must read its own request body before Express JSON parsing.
   if (auth) {
     app.all('/api/auth/{*path}', toNodeHandler(auth));
+    // Exchange a valid Better Auth session for a short-lived API JWT.
+    app.get('/api/access-token', async (req, res) => {
+      const session = await auth.api.getSession({
+        headers: fromNodeHeaders(req.headers),
+        query: { disableCookieCache: true },
+      });
+      const secret = auth.options.secret;
+      if (!session || typeof secret !== 'string') {
+        res.status(401).json({ error: { message: 'Sign in first.' } });
+        return;
+      }
+      const token = await issueAccessToken(secret, session.user.id, session.session.id);
+      res.cookie(accessCookie, token, {
+        httpOnly: true,
+        secure: auth.options.advanced?.useSecureCookies === true,
+        sameSite: 'lax',
+        path: '/',
+        maxAge: accessLifetime * 1000,
+      });
+      res.json({ token });
+    });
     app.get(
       '/api/account/access',
       requireRole(auth, 'customer', 'manager', 'admin'),

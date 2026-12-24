@@ -1,3 +1,4 @@
+import { accessCookie, verifyAccessToken } from '../access-token.ts';
 import { fromNodeHeaders } from 'better-auth/node';
 import type { RequestHandler } from 'express';
 import type { Auth } from '../auth.ts';
@@ -17,6 +18,22 @@ export function canAccess(
 
 export function requireRole(auth: Auth, ...roles: Role[]): RequestHandler {
   return async (req, res, next) => {
+    const token =
+      req.get('authorization')?.match(/^Bearer ([^ ]+)$/i)?.[1] ??
+      req.headers.cookie
+        ?.split(';')
+        .map((part) => part.trim())
+        .find((part) => part.startsWith(`${accessCookie}=`))
+        ?.slice(accessCookie.length + 1);
+    const secret = auth.options.secret;
+    const identity =
+      token && typeof secret === 'string'
+        ? await verifyAccessToken(secret, token).catch(() => null)
+        : null;
+    if (!identity) {
+      res.status(401).json({ error: { code: 'INVALID_ACCESS_TOKEN', message: 'Sign in first.' } });
+      return;
+    }
     const session = await auth.api
       .getSession({
         headers: fromNodeHeaders(req.headers),
@@ -38,7 +55,11 @@ export function requireRole(auth: Auth, ...roles: Role[]): RequestHandler {
       });
       return;
     }
-    if (!session) {
+    if (
+      !session ||
+      session.user.id !== identity.userId ||
+      session.session.id !== identity.sessionId
+    ) {
       res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Sign in first.' } });
       return;
     }

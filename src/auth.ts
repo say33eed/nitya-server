@@ -1,3 +1,4 @@
+import { accessCookie, accessLifetime, issueAccessToken } from './access-token.ts';
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware, getOAuthState } from 'better-auth/api';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
@@ -104,6 +105,31 @@ export function createAuth(env: NodeJS.ProcessEnv) {
       },
     },
     hooks: {
+      after: createAuthMiddleware(async (ctx) => {
+        const session = ctx.context.newSession;
+        if (session) {
+          const token = await issueAccessToken(
+            BETTER_AUTH_SECRET,
+            session.user.id,
+            session.session.id,
+          );
+          ctx.setCookie(accessCookie, token, {
+            httpOnly: true,
+            secure: url.protocol === 'https:',
+            sameSite: 'lax',
+            path: '/',
+            maxAge: accessLifetime,
+          });
+        } else if (ctx.path === '/sign-out') {
+          ctx.setCookie(accessCookie, '', {
+            httpOnly: true,
+            secure: url.protocol === 'https:',
+            sameSite: 'lax',
+            path: '/',
+            maxAge: 0,
+          });
+        }
+      }),
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === '/request-password-reset' && !recoveryConfigured(env)) {
           throw new APIError('BAD_REQUEST', {
