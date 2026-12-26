@@ -22,6 +22,7 @@ type Order = {
   paymentStatus: string;
   status: string;
   updatedAt?: Date;
+  statusHistory?: { status: string; at: Date }[];
   paymentMethod: string;
   items: { product: { _id: string }; quantity: number }[];
 };
@@ -93,7 +94,10 @@ export function managerOrders(auth: Auth, db: Db, client: MongoClient) {
         const collect = status === 'delivered' && unpaidCod;
         const changed = await orders.updateOne(
           { ...filter, status: previous, paymentStatus: order.paymentStatus },
-          { $set: { status, updatedAt: now, ...(collect ? { paymentStatus: 'paid' } : {}) } },
+          {
+            $set: { status, updatedAt: now, ...(collect ? { paymentStatus: 'paid' } : {}) },
+            $push: { statusHistory: { status, at: now } },
+          },
           { session },
         );
         if (!changed.modifiedCount) return 409;

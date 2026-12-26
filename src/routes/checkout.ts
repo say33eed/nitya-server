@@ -74,6 +74,7 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
       const totalAmount = lines.reduce((sum, line) => sum + line.cents * line.quantity, 0) / 100;
       const paymentStatus = state === 'paid' ? 'paid' : 'unpaid';
       const orderId = `${row._id}-${i}`;
+      const createdAt = new Date();
       await db.collection<{ _id: string; [key: string]: unknown }>('orders').insertOne(
         {
           _id: orderId,
@@ -89,7 +90,8 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
             totalAmount,
             paymentStatus,
             status: 'pending',
-            createdAt: new Date(),
+            createdAt,
+            statusHistory: [{ status: 'pending', at: createdAt }],
             paymentMethod: row.method,
           },
         },
@@ -272,6 +274,7 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
     phone: string;
     address: string;
     updatedAt?: Date;
+    statusHistory?: { status: string; at: Date }[];
   }>('orders');
   router.get('/customer/orders', requireRole(auth, 'customer'), async (_req, res) => {
     const data = await orders
@@ -289,6 +292,8 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
             paymentStatus: 1,
             status: 1,
             paymentMethod: 1,
+            statusHistory: 1,
+            updatedAt: 1,
           },
         },
       ])
@@ -318,9 +323,13 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
           order.paymentMethod !== 'cod'
         )
           return 409;
+        const now = new Date();
         const changed = await orders.updateOne(
           { ...filter, status: 'pending', paymentStatus: 'unpaid', paymentMethod: 'cod' },
-          { $set: { status: 'cancelled', updatedAt: new Date() } },
+          {
+            $set: { status: 'cancelled', updatedAt: now },
+            $push: { statusHistory: { status: 'cancelled', at: now } },
+          },
           { session },
         );
         if (!changed.modifiedCount) return 409;
