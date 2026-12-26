@@ -1,3 +1,4 @@
+import { startOrderEmails } from './order-email.ts';
 import { createAuth } from './auth.ts';
 import { createApp } from './app.ts';
 import { readEnv } from './config/env.ts';
@@ -24,6 +25,8 @@ const server = createApp(authentication?.auth, authentication?.db, authenticatio
   },
 );
 
+const stopOrderEmails = authentication ? startOrderEmails(authentication.db) : () => {};
+
 // Keep upstream connections alive longer than the default five-second idle window.
 server.keepAliveTimeout = 15000;
 server.headersTimeout = 60000;
@@ -32,6 +35,7 @@ let closing = false;
 function shutdown() {
   if (closing) return;
   closing = true;
+  stopOrderEmails();
   const timer = setTimeout(() => {
     console.error('Shutdown deadline exceeded');
     server.closeAllConnections();

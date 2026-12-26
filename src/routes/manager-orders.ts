@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { ObjectId, type Db, type MongoClient } from 'mongodb';
 import type { Auth } from '../auth.ts';
+import { enqueueOrderEmail } from '../order-email.ts';
 import { requireRole } from '../middleware/access.ts';
 
 const next: Record<string, string[]> = {
@@ -118,6 +119,14 @@ export function managerOrders(auth: Auth, db: Db, client: MongoClient) {
           if (!payment.modifiedCount)
             throw new Error('COD transaction record missing or already paid.');
         }
+        await enqueueOrderEmail(db, session, {
+          orderId: String(order._id),
+          customerId: order.customerId,
+          orderNumber: order.orderNumber,
+          totalAmount: order.totalAmount,
+          paymentStatus: collect ? 'paid' : order.paymentStatus,
+          status,
+        });
         return 200;
       }),
     );

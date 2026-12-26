@@ -2,6 +2,7 @@ import { Router, urlencoded } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Db, MongoClient, ClientSession } from 'mongodb';
 import type { Auth } from '../auth.ts';
+import { enqueueOrderEmail } from '../order-email.ts';
 import { renderInvoice } from '../invoice.ts';
 import { requireRole } from '../middleware/access.ts';
 import { validGatewayPayment, type GatewayRecord } from '../payment-validation.ts';
@@ -94,6 +95,14 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
         },
         { session },
       );
+      await enqueueOrderEmail(db, session, {
+        orderId,
+        customerId: row.customerId,
+        orderNumber,
+        totalAmount,
+        paymentStatus,
+        status: 'pending',
+      });
       await db.collection<{ _id: string; [key: string]: unknown }>('transactions').insertOne(
         {
           _id: orderId,
@@ -322,6 +331,14 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
             { session },
           );
         }
+        await enqueueOrderEmail(db, session, {
+          orderId: order._id,
+          customerId: order.customerId,
+          orderNumber: order.orderNumber,
+          totalAmount: order.totalAmount,
+          paymentStatus: order.paymentStatus,
+          status: 'cancelled',
+        });
         return 200;
       }),
     );
