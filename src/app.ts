@@ -4,6 +4,7 @@ import { aiRoutes } from './routes/ai.ts';
 import { managerOrders } from './routes/manager-orders.ts';
 import { checkoutRoutes } from './routes/checkout.ts';
 import express from 'express';
+import { categoryManagement } from './routes/categories.ts';
 import { managerProducts } from './routes/manager-products.ts';
 import { uploadProductImage } from './routes/product-images.ts';
 import type { ObjectId, Db, MongoClient } from 'mongodb';
@@ -68,6 +69,14 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
     app.post(
       '/api/manager/images',
       requireRole(auth, 'manager'),
+      express.json({ limit: '4100kb' }),
+      uploadProductImage,
+    );
+  }
+  if (auth) {
+    app.post(
+      '/api/admin/category-images',
+      requireRole(auth, 'admin'),
       express.json({ limit: '4100kb' }),
       uploadProductImage,
     );
@@ -305,7 +314,11 @@ export function createApp(auth?: Auth, db?: Db, client?: MongoClient) {
     });
     if (client) app.use('/api', checkoutRoutes(auth, db, client));
     if (client) app.use('/api/manager/orders', managerOrders(auth, db, client));
-    app.use('/api/manager/products', managerProducts(auth, db));
+    if (client) {
+      app.use('/api/manager/products', managerProducts(auth, db, client));
+      app.use('/api/manager/categories', categoryManagement(auth, db, client, 'manager'));
+      app.use('/api/admin/categories', categoryManagement(auth, db, client, 'admin'));
+    }
     app.use('/api/ai', aiRoutes(auth, db));
     app.use('/api', catalogue(auth, db));
   }

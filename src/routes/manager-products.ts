@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
-import type { Db } from 'mongodb';
+import type { Db, MongoClient } from 'mongodb';
+import { categoryTransaction, listCategories, canUseCategory } from '../categories.ts';
 import { z } from 'zod';
 import type { Auth } from '../auth.ts';
 import { requireRole } from '../middleware/access.ts';
@@ -28,19 +29,19 @@ type Product = Omit<z.infer<typeof schema>, 'discountedPrice'> & {
   discount: number;
   createdAt: Date;
 };
-export function managerProducts(auth: Auth, db: Db) {
+export function managerProducts(auth: Auth, db: Db, client: MongoClient) {
   const router = Router();
   const products = db.collection<Product>('products');
   router.use(requireRole(auth, 'manager'));
   router.get('/', async (_req, res) => {
     const storeId: string = res.locals.user.storeId;
     const [categories, existing] = await Promise.all([
-      products.distinct('category'),
+      listCategories(db),
       products.findOne({ storeId }, { projection: { storeName: 1 } }),
     ]);
     res.json({
       data: {
-        categories: categories.filter((c) => typeof c === 'string' && c.trim()).sort(),
+        categories: categories.filter((c) => canUseCategory(c, storeId)).map((c) => c.name),
         storeName: existing?.storeName ?? '',
       },
     });
@@ -77,21 +78,33 @@ export function managerProducts(auth: Auth, db: Db) {
       return;
     }
     const storeId: string = res.locals.user.storeId;
-    const existing = await products.findOne({ storeId }, { projection: { storeName: 1 } });
-    const category =
-      (await products.distinct('category')).find(
-        (c) => c.toLowerCase() === fields.category.toLowerCase(),
-      ) ?? fields.category;
-    const product: Product = {
-      ...fields,
-      category,
-      storeName: existing?.storeName ?? fields.storeName,
-      storeId,
-      _id: randomUUID(),
-      discount: discountedPrice === null ? 0 : (1 - discountedPrice / fields.price) * 100,
-      createdAt: new Date(),
-    };
-    await products.insertOne(product);
+    const product = await categoryTransaction(db, client, async (session) => {
+      const existing = await products.findOne(
+        { storeId },
+        { projection: { storeName: 1 }, session },
+      );
+      const category = (await listCategories(db, session)).find(
+        (row) => row.name === fields.category && canUseCategory(row, storeId),
+      );
+      if (!category) return null;
+      const product: Product = {
+        ...fields,
+        category: category.name,
+        storeName: existing?.storeName ?? fields.storeName,
+        storeId,
+        _id: randomUUID(),
+        discount: discountedPrice === null ? 0 : (1 - discountedPrice / fields.price) * 100,
+        createdAt: new Date(),
+      };
+      await products.insertOne(product, { session });
+      return product;
+    });
+    if (!product) {
+      res
+        .status(409)
+        .json({ error: { message: 'Category unavailable. Refresh the product form.' } });
+      return;
+    }
     res.status(201).json({ data: product });
   });
   router.patch('/:id', async (req, res) => {
@@ -128,33 +141,50 @@ export function managerProducts(auth: Auth, db: Db) {
       res.status(400).json({ error: { message: 'Check the image gallery and discounted price.' } });
       return;
     }
-    const category =
-      (await products.distinct('category')).find(
-        (c) => c.toLowerCase() === fields.category.toLowerCase(),
-      ) ?? fields.category;
-    const updated = await products.findOneAndUpdate(
-      filter,
-      {
-        $set: {
-          ...fields,
-          category,
-          storeName: existing.storeName,
-          discount: discountedPrice === null ? 0 : (1 - discountedPrice / fields.price) * 100,
+    const result = await categoryTransaction(db, client, async (session) => {
+      const current = await products.findOne(filter, { session });
+      if (!current) return { status: 404 as const };
+      const category = (await listCategories(db, session)).find(
+        (row) => row.name === fields.category && canUseCategory(row, filter.storeId),
+      );
+      if (!category) return { status: 409 as const };
+      const updated = await products.findOneAndUpdate(
+        filter,
+        {
+          $set: {
+            ...fields,
+            category: category.name,
+            storeName: current.storeName,
+            discount: discountedPrice === null ? 0 : (1 - discountedPrice / fields.price) * 100,
+          },
         },
-      },
-      { returnDocument: 'after' },
-    );
-    if (!updated) {
-      res.status(404).json({ error: { message: 'Product not found.' } });
+        { returnDocument: 'after', session },
+      );
+      return updated ? { status: 200 as const, data: updated } : { status: 404 as const };
+    });
+    if (result.status !== 200) {
+      res.status(result.status).json({
+        error: {
+          message:
+            result.status === 404
+              ? 'Product not found.'
+              : 'Category unavailable. Refresh the product form.',
+        },
+      });
       return;
     }
-    res.json({ data: updated });
+    res.json({ data: result.data });
   });
   router.delete('/:id', async (req, res) => {
-    const result = await products.deleteOne({
-      _id: req.params.id,
-      storeId: res.locals.user.storeId as string,
-    });
+    const result = await categoryTransaction(db, client, (session) =>
+      products.deleteOne(
+        {
+          _id: req.params.id,
+          storeId: res.locals.user.storeId as string,
+        },
+        { session },
+      ),
+    );
     if (!result.deletedCount) {
       res.status(404).json({ error: { message: 'Product not found.' } });
       return;

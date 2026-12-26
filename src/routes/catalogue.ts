@@ -1,3 +1,4 @@
+import { listCategories, publicCategories } from '../categories.ts';
 import { Router } from 'express';
 import type { Db } from 'mongodb';
 import type { Auth } from '../auth.ts';
@@ -31,15 +32,7 @@ export function catalogue(auth: Auth, db: Db) {
     });
   });
   router.get('/categories', async (_req, res) => {
-    const data = await products
-      .aggregate([
-        { $match: { category: { $type: 'string', $ne: '' } } },
-        { $sort: { stock: -1, _id: 1 } },
-        { $group: { _id: '$category', count: { $sum: 1 }, image: { $first: '$image' } } },
-        { $project: { _id: 0, name: '$_id', count: 1, image: 1 } },
-        { $sort: { name: 1 } },
-      ])
-      .toArray();
+    const data = publicCategories(await listCategories(db));
     res.json({ data });
   });
   router.get('/market', async (req, res) => {
@@ -98,7 +91,7 @@ export function catalogue(auth: Auth, db: Db) {
       ])
       .next();
     const [categories, stores, priceBounds] = await Promise.all([
-      products.distinct('category'),
+      listCategories(db).then(publicCategories),
       products.distinct('storeName'),
       products
         .aggregate<{ maxPrice: number }>([
@@ -122,7 +115,8 @@ export function catalogue(auth: Auth, db: Db) {
       data: {
         rows: result?.rows ?? [],
         total: result?.count?.[0]?.total ?? 0,
-        categories: categories.sort(),
+        categories: categories.map((row) => row.name),
+        categoryIcons: Object.fromEntries(categories.map((row) => [row.name, row.icon])),
         stores: stores.sort(),
         maxPrice: priceBounds?.maxPrice ?? 0,
       },
