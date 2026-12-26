@@ -2,6 +2,7 @@ import { Router, urlencoded } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { Db, MongoClient, ClientSession } from 'mongodb';
 import type { Auth } from '../auth.ts';
+import { renderInvoice } from '../invoice.ts';
 import { requireRole } from '../middleware/access.ts';
 import { validGatewayPayment, type GatewayRecord } from '../payment-validation.ts';
 
@@ -258,6 +259,9 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
     paymentMethod: string;
     status: string;
     items: Line[];
+    customerName: string;
+    phone: string;
+    address: string;
     updatedAt?: Date;
   }>('orders');
   router.get('/customer/orders', requireRole(auth, 'customer'), async (_req, res) => {
@@ -281,6 +285,17 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
       ])
       .toArray();
     res.json({ data });
+  });
+  router.get('/customer/orders/:id/invoice', requireRole(auth, 'customer'), async (req, res) => {
+    const order = await orders.findOne({ _id: req.params.id, customerId: res.locals.user.id });
+    if (!order) {
+      res.status(404).json({ error: { message: 'Order not found.' } });
+      return;
+    }
+    const pdf = await renderInvoice(order);
+    const filename = `nitya-${order.orderNumber.replace(/[^a-zA-Z0-9-]/g, '-')}.pdf`;
+    res.set('Cache-Control', 'private, no-store');
+    res.attachment(filename).type('application/pdf').send(pdf);
   });
   router.patch('/customer/orders/:id/cancel', requireRole(auth, 'customer'), async (req, res) => {
     const filter = { _id: req.params.id, customerId: res.locals.user.id };
