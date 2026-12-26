@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Db, MongoClient, ClientSession } from 'mongodb';
 import type { Auth } from '../auth.ts';
 import { requireRole } from '../middleware/access.ts';
+import { validGatewayPayment, type GatewayRecord } from '../payment-validation.ts';
 
 type Product = {
   _id: string;
@@ -125,28 +126,13 @@ export function checkoutRoutes(auth: Auth, db: Db, client: MongoClient) {
       session.withTransaction(() => finish(row, state, session)),
     );
   }
-  type GatewayRecord = {
-    status?: string;
-    tran_id?: string;
-    amount?: string;
-    currency?: string;
-    risk_level?: string;
-    val_id?: string;
-  };
   async function validate(row: Checkout, valId: string) {
     const query = new URLSearchParams({ ...credentials(), val_id: valId, format: 'json' });
     const response = await fetch(`${gateway}/validator/api/validationserverAPI.php?${query}`, {
       signal: AbortSignal.timeout(20000),
     });
     const data = (await response.json()) as GatewayRecord;
-    return (
-      response.ok &&
-      ['VALID', 'VALIDATED'].includes(data.status || '') &&
-      data.tran_id === row._id &&
-      Math.round(Number(data.amount) * 100) === row.cents &&
-      data.currency === 'BDT' &&
-      String(data.risk_level) === '0'
-    );
+    return response.ok && validGatewayPayment(data, row._id, row.cents);
   }
   async function reconcile(row: Checkout) {
     if (row.state !== 'reserved' || row.method !== 'online') return;
